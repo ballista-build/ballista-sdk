@@ -32,7 +32,7 @@ from .primitives import (
     ResolvedProvidedService,
 )
 from .repository import BoltRepository
-from .resources.transports import ResourceProviderTransport
+from .resources.transports import ResourceProviderTransport, RESTResourceProviderTransport
 from .settings import SETTING_DEFAULT_VALUES, BoundSetting, SettingsAdapter
 
 
@@ -117,6 +117,18 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         """List Services required by other Artifacts in the specified Environments."""
         ...
 
+    async def resolve_provided_resource_reference(
+        self, environment: E, provided_resource_reference: ProvidedResourceReference
+    ) -> ResolvedProvidedResource:
+        """Resolves a `ProvidedResourceReference` fulfilled in the specified `Environment`."""
+        pass
+
+    async def resolve_provided_service_reference(
+        self, environment: E, provided_service_reference: ProvidedServiceReference, *, externalized: bool = False
+    ) -> ResolvedProvidedService:
+        """Resolves a `ProvidedServiceReference` fulfilled in the specified `Environment`."""
+        pass
+
     async def resolve_resource_requirement(
         self, environment: E, resource_requirement: ResourceRequirement
     ) -> ResolvedProvidedResource:
@@ -127,12 +139,6 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         self, environment: E, service_requirement: ServiceRequirement, *, externalized: bool = False
     ) -> ResolvedProvidedService:
         """Resolves a `ServiceRequirement` fulfilled in the specified `Environment`, returning a `ProvidedService` with an `ArtifactReference` and address to reach it. Raises UnknownService if dependency cannot be met."""
-        ...
-
-    async def transport_resource_provider(
-        self, environment: E, resolved_provided_resource: ResolvedProvidedResource
-    ) -> ResourceProviderTransport[ResourceInstance]:
-        """Transports a Resource Provider communication that is accessible to the adapter."""
         ...
 
 
@@ -451,12 +457,13 @@ async def get_resource_settings_to_write(
     """Get BoundSettings and values to write."""
     provided_resource = resolved_provided_resource.provided_resource
     provided_resource_reference = resolved_provided_resource.provided_resource_reference
-    resource_instance = resource_requirement.resource_instance
+    resource = resource_requirement.resource_instance
 
-    resource_status = await transport.get_resource_status(environment, artifact, resource_instance)
+    resource_status, _, _ = await transport.get_resource_status(environment, artifact, resource)
+
     if resource_status == ResourceStatus.NOT_FOUND:
         # Resource not found, so provision it.
-        _, config_values, secret_values = await transport.provision_resource(environment, artifact, resource_instance)
+        _, config_values, secret_values = await transport.provision_resource(environment, artifact, resource)
 
         # Verify all secrets are accounted for, as they ARE required.
         missing_secrets = [s.name for s in provided_resource.secrets if secret_values.get(s.name) is None]
@@ -465,14 +472,14 @@ async def get_resource_settings_to_write(
 
     elif force_update:
         # Resource exists; force an update.
-        _, config_values, secret_values = await transport.update_resource(environment, artifact, resource_instance)
+        _, config_values, secret_values = await transport.update_resource(environment, artifact, resource)
 
     else:
         return []
 
     return [
         (
-            BoundSetting(artifact, setting, provided_resource_reference, resource_instance),
+            BoundSetting(artifact, setting, provided_resource_reference, resource),
             values[setting.name],
         )
         for settings, values in [
@@ -481,6 +488,37 @@ async def get_resource_settings_to_write(
         ]
         for setting in settings
     ]
+
+
+async def transport_resource_provider(
+    adapter: InfrastructureAdapter,
+    environment: Environment,
+    resolved_provided_resource: ResolvedProvidedResource,
+) -> ResourceProviderTransport:
+    """Create a Transport to communicate with a Resource Provider."""
+    provided_resource = resolved_provided_resource.provided_resource
+
+    if not provided_resource.transport:
+        raise ValueError()
+
+    artifact_reference = resolved_provided_resource.artifact_reference
+    if rest_transport := provided_resource.transport.rest:
+        service_reference = ProvidedServiceReference(
+            artifact_reference.project_name, artifact_reference.artifact_name, rest_transport.service
+        )
+        resolved_provided_service = await adapter.resolve_provided_service_reference(environment, service_reference)
+        provided_service = resolved_provided_service.provided_service
+        protocol = "https" if provided_service.secure else "http"
+
+        return RESTResourceProviderTransport(
+            ProvidedResourceReference(
+                project_name=artifact_reference.project_name,
+                resource_name=provided_resource.name,
+            ),
+            f"{protocol}://{resolved_provided_service.host}:{provided_service.service_port}{rest_transport.path}",
+        )
+
+    raise ValueError()
 
 
 async def resolve_artifact_resource_requirements(adapter: InfrastructureAdapter, environment: Environment, bolt: Bolt):

@@ -468,6 +468,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             api_client = await self._get_api_client(environment)
             api = client.CoreV1Api(api_client)
 
+            # TODO: To support VirtualProvidedServices, we will need a different place to store the information for Services.
             for service in api.list_service_for_all_namespaces(label_selector=",".join(labels)).items:
                 if not service.metadata or not service.metadata.labels or not service.metadata.annotations:
                     continue
@@ -482,7 +483,9 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
                     host = f"{service.metadata.name}.{service.metadata.namespace}.svc.cluster.local"
                     provided_services.append(
                         ResolvedProvidedService(
-                            provided_service=provided_service, artifact_reference=artifact_reference, host=host
+                            provided_service=provided_service,
+                            artifact_reference=artifact_reference,
+                            host=host,
                         )
                     )
                 except ValidationError:
@@ -710,49 +713,45 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
         raise BoltNotFound(bolt_reference)
 
-    async def resolve_service_address(
-        self, environment: KubernetesAPIEnvironment, service_reference: ProvidedServiceReference
-    ) -> str:
-        """Get the host to connect to a ProvidedService."""
-        labels = [
-            f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
-            f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
-            f"{primitives.METADATA_LABEL_APP_PART_OF}={service_reference.project_name}",
-            f"{primitives.METADATA_LABEL_APP_NAME}={service_reference.artifact_name}",
-            f"{primitives.METADATA_LABEL_SERVICE}={service_reference.service_name}",
-        ]
+    async def resolve_provided_resource_reference(
+        self, environment: KubernetesAPIEnvironment, provided_resource_reference: ProvidedResourceReference
+    ) -> ResolvedProvidedResource:
+        for provided_resource in await self.list_provided_resources(
+            [environment],
+            project_names=[provided_resource_reference.project_name],
+            resource_names=[provided_resource_reference.resource_name],
+        ):
+            return provided_resource
 
-        api_client = await self._get_api_client(environment)
-        api = client.CoreV1Api(api_client)
+        raise ProvidedResourceNotFound(provided_resource_reference)
 
-        for service in api.list_service_for_all_namespaces(label_selector=",".join(labels)).items:
-            if not service.metadata or not service.metadata.labels or not service.spec or not service.spec.ports:
-                continue
+    async def resolve_provided_service_reference(
+        self,
+        environment: KubernetesAPIEnvironment,
+        provided_service_reference: ProvidedServiceReference,
+        *,
+        externalized: bool = False,
+    ) -> ResolvedProvidedService:
+        for provided_service in await self.list_provided_services(
+            [environment],
+            project_names=[provided_service_reference.project_name],
+            artifact_names=[provided_service_reference.artifact_name],
+            service_names=[provided_service_reference.service_name],
+            externalized=externalized,
+        ):
+            return provided_service
 
-            return f"{service.metadata.name}.{service.metadata.namespace}.svc.cluster.local"
-
-        raise ProvidedServiceNotFound(service_reference)
+        raise ProvidedServiceNotFound(provided_service_reference)
 
     async def resolve_resource_requirement(
         self, environment: KubernetesAPIEnvironment, resource_requirement: ResourceRequirement
     ) -> ResolvedProvidedResource:
-        requirement_project_name = resource_requirement.project_name
-        requirement_resource_name = resource_requirement.resource_name
-
-        provided_resources = await self.list_provided_resources(
-            [environment],
-            project_names=[requirement_project_name],
-            resource_names=[requirement_resource_name],
+        provided_resource_reference = ProvidedResourceReference(
+            project_name=resource_requirement.project_name,
+            resource_name=resource_requirement.resource_name,
         )
-        for resolved_provided_resource in provided_resources:
-            return resolved_provided_resource
 
-        raise ProvidedResourceNotFound(
-            ProvidedResourceReference(
-                project_name=requirement_project_name,
-                resource_name=requirement_resource_name,
-            )
-        )
+        return await self.resolve_provided_resource_reference(environment, provided_resource_reference)
 
     async def resolve_service_requirement(
         self,
@@ -761,72 +760,15 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         *,
         externalized: bool = False,
     ) -> ResolvedProvidedService:
-        requirement_project_name = service_requirement.project_name
-        requirement_artifact_name = service_requirement.artifact_name
-        requirement_service_name = service_requirement.service_name
-
-        provided_resources = await self.list_provided_services(
-            [environment],
-            project_names=[requirement_project_name],
-            artifact_names=[requirement_artifact_name],
-            service_names=[requirement_service_name],
+        provided_service_reference = ProvidedServiceReference(
+            project_name=service_requirement.project_name,
+            artifact_name=service_requirement.artifact_name,
+            service_name=service_requirement.service_name,
         )
-        for resolved_provided_resource in provided_resources:
-            return resolved_provided_resource
-
-        raise ProvidedServiceNotFound(
-            ProvidedServiceReference(
-                project_name=requirement_project_name,
-                artifact_name=requirement_artifact_name,
-                service_name=requirement_service_name,
-            )
-        )
+        return await self.resolve_provided_service_reference(environment, provided_service_reference)
 
     async def remove(self, bolt: Bolt, environment: KubernetesAPIEnvironment):
         pass
-
-    async def transport_resource_provider(
-        self,
-        environment: KubernetesAPIEnvironment,
-        resolved_provided_resource: ResolvedProvidedResource,
-        bolt: Bolt | None = None,
-    ) -> ResourceProviderTransport:
-        resource = resolved_provided_resource.provided_resource
-
-        if resource.transport:
-            artifact_reference = resolved_provided_resource.artifact_reference
-            artifact = await self.resolve_artifact_reference(environment, artifact_reference)
-
-            if rest_transport := resource.transport.rest:
-                service_host = None
-                service_port = None
-
-                if artifact.execution and artifact.execution.provides:
-                    for service in artifact.execution.provides.services:
-                        if service.name == rest_transport.service and service.http:
-                            service_host = await self.resolve_service_address(
-                                environment,
-                                ProvidedServiceReference(
-                                    project_name=artifact_reference.project_name,
-                                    artifact_name=artifact_reference.artifact_name,
-                                    service_name=rest_transport.service,
-                                ),
-                            )
-                            service_port = service.http
-                            break
-
-                if service_host is None or service_port is None:
-                    raise ValueError("BAD SERVICE REFERENCE")
-
-                return RESTResourceProviderTransport(
-                    ProvidedResourceReference(
-                        project_name=artifact_reference.project_name,
-                        resource_name=resource.name,
-                    ),
-                    f"{service_host}:{service_port}{rest_transport.path}",
-                )
-
-        raise ValueError()
 
     def _ensure_namespace_exists(self, environment: KubernetesAPIEnvironment, api_client: ApiClient, namespace: str):
         """Ensure the specified Environment has a properly setup Kubernetes Namespace."""

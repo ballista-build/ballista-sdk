@@ -280,7 +280,6 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
             )
 
             execution_parameters = await self.get_execution_parameters(bolt, environment)
-            print("params", execution_parameters)
             for artifact in bolt.artifacts:
                 if artifact_names and artifact.name not in artifact_names:
                     continue
@@ -377,50 +376,56 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
     async def resolve_bolt_reference(self, environment: Environment, bolt_reference: BoltReference) -> Bolt:
         return BoltInspector.resolve_bolt_reference(self._bolts, bolt_reference)
 
+    async def resolve_provided_resource_reference(
+        self, environment: Environment, provided_resource_reference: ProvidedResourceReference
+    ) -> ResolvedProvidedResource:
+        for resolved_provided_resource in await self.list_provided_resources(
+            [environment],
+            project_names=[provided_resource_reference.project_name],
+            resource_names=[provided_resource_reference.resource_name],
+        ):
+            return resolved_provided_resource
+
+        raise ProvidedResourceNotFound(provided_resource_reference)
+
+    async def resolve_provided_service_reference(
+        self,
+        environment: Environment,
+        provided_service_reference: ProvidedServiceReference,
+        *,
+        externalized: bool = False,
+    ) -> ResolvedProvidedService:
+        for resolved_provided_service in await self.list_provided_services(
+            [environment],
+            project_names=[provided_service_reference.project_name],
+            artifact_names=[provided_service_reference.artifact_name],
+            service_names=[provided_service_reference.service_name],
+            externalized=externalized,
+        ):
+            return resolved_provided_service
+
+        raise ProvidedServiceNotFound(provided_service_reference)
+
     async def resolve_resource_requirement(
         self, environment: Environment, resource_requirement: ResourceRequirement
     ) -> ResolvedProvidedResource:
-        # Get the project_name of the requirement points to and compare our resources
-        requirement_project_name = resource_requirement.project_name
-        requirement_resource_name = resource_requirement.resource_name
-
-        provided_resources = await self.list_provided_resources(
-            [environment], project_names=[requirement_project_name], resource_names=[requirement_resource_name]
-        )
-        for resolved_provided_resource in provided_resources:
-            return resolved_provided_resource
-
-        raise ProvidedResourceNotFound(
-            ProvidedResourceReference(project_name=requirement_project_name, resource_name=requirement_resource_name)
+        return await self.resolve_provided_resource_reference(
+            environment,
+            ProvidedResourceReference(
+                project_name=resource_requirement.project_name, resource_name=resource_requirement.resource_name
+            ),
         )
 
     async def resolve_service_requirement(
         self, environment: Environment, service_requirement: ServiceRequirement, *, externalized: bool = False
     ) -> ResolvedProvidedService:
-        # Get the project_name of the requirement points to and compare our services
-        requirement_project_name = service_requirement.project_name
-        requirement_artifact_name = service_requirement.artifact_name
-        requirement_service_name = service_requirement.service_name
-
-        provided_services = await self.list_provided_services(
-            [environment],
-            project_names=[requirement_project_name],
-            artifact_names=[requirement_artifact_name],
-            service_names=[requirement_service_name],
-            externalized=externalized,
-        )
-
-        print("provided services", provided_services)
-
-        if provided_services and (provided_service := next(iter(provided_services))):
-            return provided_service
-
-        raise ProvidedServiceNotFound(
+        return await self.resolve_provided_service_reference(
+            environment,
             ProvidedServiceReference(
-                project_name=requirement_project_name,
-                artifact_name=requirement_artifact_name,
-                service_name=requirement_service_name,
-            )
+                project_name=service_requirement.project_name,
+                artifact_name=service_requirement.artifact_name,
+                service_name=service_requirement.service_name,
+            ),
         )
 
     async def remove(self, bolt: Bolt, environment: Environment):
@@ -445,33 +450,3 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
             )
 
         self._call_compose(deploy_project, ["down"])
-
-    async def transport_resource_provider(
-        self, environment: Environment, resolved_provided_resource: ResolvedProvidedResource
-    ) -> ResourceProviderTransport:
-        resource = resolved_provided_resource.provided_resource
-
-        if resource.transport:
-            artifact_reference = resolved_provided_resource.artifact_reference
-            artifact = await self.resolve_artifact_reference(environment, artifact_reference)
-
-            if rest_transport := resource.transport.rest:
-                port = None
-
-                if artifact.execution and artifact.execution.provides:
-                    for service in artifact.execution.provides.services:
-                        if service.name == rest_transport.service and service.http:
-                            port = service.http
-                            break
-
-                if port is None:
-                    raise ValueError("BAD SERVICE REFERENCE")
-
-                ref_name = f"{artifact_reference.project_name}-{artifact_reference.artifact_name}"
-
-                return RESTResourceProviderTransport(
-                    ProvidedResourceReference(artifact_reference.project_name, resource.name),
-                    f"http://{ref_name}:{port}{rest_transport.path}",
-                )
-
-        raise ValueError()
