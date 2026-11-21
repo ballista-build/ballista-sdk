@@ -2,7 +2,11 @@ import pytest
 
 from ballista_sdk.adapters import InfrastructureAdapter
 from ballista_sdk.adapters.exceptions import ArtifactNotFound, ProvidedResourceNotFound, ProvidedServiceNotFound
-from ballista_sdk.adapters.infrastructure import ArtifactReference, ResolvedProvidedResource
+from ballista_sdk.adapters.infrastructure import (
+    ArtifactReference,
+    ResolvedProvidedResource,
+    transport_resource_provider,
+)
 from ballista_sdk.adapters.resources.transports import RESTResourceProviderTransport
 from ballista_sdk.api.v1 import Bolt, Environment, EnvironmentTier, ResourceRequirement, ServiceRequirement
 
@@ -26,7 +30,7 @@ async def test_transport_resource_provider(
     resolved_provided_resource: ResolvedProvidedResource,
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    transport = await infrastructure_adapter.transport_resource_provider(environment, resolved_provided_resource)
+    transport = await transport_resource_provider(infrastructure_adapter, environment, resolved_provided_resource)
 
     assert isinstance(transport, RESTResourceProviderTransport)
 

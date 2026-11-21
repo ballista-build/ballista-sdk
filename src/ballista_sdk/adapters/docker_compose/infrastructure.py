@@ -16,21 +16,16 @@ from ballista_sdk.adapters.exceptions import (
     ProvidedServiceReference,
 )
 from ballista_sdk.adapters.infrastructure import (
-    BoltInspector,
     InfrastructureAdapter,
     resolve_artifact_requirements,
 )
+from ballista_sdk.adapters.inspector import BoltInspector
 from ballista_sdk.adapters.primitives import (
     ArtifactReference,
     BoltReference,
-    BoundSetting,
     ProjectReference,
     ResolvedProvidedResource,
     ResolvedProvidedService,
-)
-from ballista_sdk.adapters.resources.transports import (
-    ResourceProviderTransport,
-    RESTResourceProviderTransport,
 )
 from ballista_sdk.api.v1 import (
     Artifact,
@@ -144,58 +139,6 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
 
     def _destroy_resources(self, artifact: ArtifactReference, environment: Environment):
         pass
-
-    async def _create_or_update_resource(
-        self,
-        environment: Environment,
-        artifact: ArtifactReference,
-        provided_resource_with_artifact: ResolvedProvidedResource,
-        resource_requirement,
-    ):
-        try:
-            transport = await self.transport_resource_provider(environment, provided_resource_with_artifact)
-        except Exception:
-            raise
-
-        provided_resource = provided_resource_with_artifact.provided_resource
-        provided_resource_reference = provided_resource_with_artifact.provided_resource_reference
-
-        # TODO: This should be universal
-        resource_status = await transport.get_resource_status(environment, artifact, resource_requirement)
-        if resource_status == ResourceStatus.NOT_FOUND:
-            configs, secrets = await transport.provision_resource(environment, artifact, resource_requirement)
-            setting_needed = True
-
-        else:
-            configs, secrets = await transport.update_resource(environment, artifact, resource_requirement)
-            setting_needed = False
-
-        # I'm sure these can be written with more clever code
-        for config in provided_resource.configs:
-            if config.name not in configs:
-                if setting_needed:
-                    raise Exception("NEEDED")
-                else:
-                    continue
-
-            self.configs_adapter.write(
-                environment,
-                BoundSetting(setting=config, artifact=artifact, provided_resource=provided_resource_reference),
-                configs[config.name],
-            )
-
-        for secret in provided_resource.secrets:
-            if secret.name not in secrets:
-                if setting_needed:
-                    raise Exception("NEEDED")
-                else:
-                    continue
-
-            self.secrets_adapter.write(
-                environment,
-                BoundSetting(setting=secret, artifact=artifact, provided_resource=provided_resource_reference),
-                secrets[secret.name],
-            )
 
     async def list_artifacts(
         self,
