@@ -125,7 +125,7 @@ class DockerComposeInfrastructureGenerator:
             artifact_ref_name = f"{bolt.project}-{artifact.name}"
 
             # We can generate this artifact!
-            artifact_execution_parameters = execution_parameters.params_for_artifact(
+            artifact_execution_parameters = execution_parameters.artifact_params(
                 environment=environment, bolt=bolt, artifact=artifact
             )
             compose_service = self.generate_docker_compose_service_from_artifact(

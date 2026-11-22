@@ -75,13 +75,14 @@ def resource_provider_to_apirouter[R: ResourceInstance](
         artifact: DepArtifact,
         page_number: int = 1,
         page_size: int = 20,
+        minimum_access: ResourceAccess = ResourceAccess.READ,
     ) -> AsyncGenerator[ListResourcesResponseItem[resource_instance_type]]:
         result = resource_provider.list_resources(
             environment,
             artifact,
             page_number=page_number,
             page_size=page_size,
-            minimum_access=ResourceAccess.OWNER,
+            minimum_access=minimum_access,
         )
 
         async for list_resource, list_status, list_access, list_detail in result:
@@ -109,12 +110,12 @@ def resource_provider_to_apirouter[R: ResourceInstance](
         return ResourceStatusResponse(status=status, access=access, detail=message)
 
     @resource_router.post("")
-    async def provision_resource(environment: DepEnvironment, artifact: DepArtifact, resource: R):
+    async def provision_resource(environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type):
         """Provisions a new resource."""
         try:
             await resource_provider.provision_resource(environment, artifact, resource)
 
-        except ResourceAlreadyExists[R] as e:
+        except ResourceAlreadyExists as e:
             raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_409_CONFLICT, detail=str(e))
 
         except Exception as e:

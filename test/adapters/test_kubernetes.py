@@ -776,7 +776,7 @@ async def test_get_execution_parameters(
 ):
     environment, kubernetes_api_adapter = environment_with_kubernetes_api_adapter
 
-    execution_parameters = await kubernetes_api_adapter.get_execution_parameters(bolt, environment)
+    execution_parameters = await kubernetes_api_adapter.get_execution_parameters(environment, bolt)
 
     expected_execution_parameters = ExecutionParameters.model_validate(
         {"environments": {"test": {"external_service": {"host": "ballista.build", "secure": True}}}}

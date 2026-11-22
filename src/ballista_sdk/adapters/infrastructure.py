@@ -50,7 +50,7 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         """Settings adapter specifically to manage Secrets."""
         ...
 
-    async def get_execution_parameters(self, bolt: Bolt, environment: E) -> ExecutionParameters:
+    async def get_execution_parameters(self, environment: E, bolt: Bolt) -> ExecutionParameters:
         """Returns the ExecutionParameters used when deploying a specified Bolt and Environment."""
         ...
 
@@ -58,13 +58,13 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         """Get an Environment instance suited for development."""
         ...
 
-    async def interact(self, bolt: Bolt, environment: E):
+    async def interact(self, environment: E, bolt: Bolt):
         """Start an interactive development session that automatically builds, deploys, and tears down the Bolt."""
         ...
 
     async def list_provided_resources(
         self,
-        environments: Collection[E],
+        environment: E,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -75,7 +75,7 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
 
     async def list_provided_services(
         self,
-        environments: Collection[E],
+        environment: E,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -88,7 +88,7 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
 
     async def list_resource_requirements(
         self,
-        environments: Collection[E],
+        environment: E,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -101,7 +101,7 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
 
     async def list_service_requirements(
         self,
-        environments: Collection[E],
+        environment: E,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -276,6 +276,11 @@ async def resolve_artifact_requirements(
     resource_providers: dict[ProvidedResourceReference, ResolvedProvidedResource] = {}
     service_providers: dict[ProvidedServiceReference, ResolvedProvidedService] = {}
 
+    # Use the same ExecutionParameters the adapter does.
+    execution_parameters = None
+    if externalized:
+        execution_parameters = await adapter.get_execution_parameters(environment, bolt)
+
     for artifact in bolt.artifacts:
         if not artifact.execution:
             continue
@@ -311,7 +316,7 @@ async def resolve_artifact_requirements(
                 # Attempt to resolve from the Bolt first.
                 try:
                     resolution = BoltInspector.resolve_service_requirement(
-                        [bolt], service_requirement, externalized=externalized
+                        [bolt], service_requirement, environment=environment, execution_parameters=execution_parameters
                     )
 
                 except ProvidedServiceNotFound:

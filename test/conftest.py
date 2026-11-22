@@ -85,16 +85,16 @@ artifacts:
         execution:
             provides:
                 services:
-                  - name: "api"
+                  - name: api
                     http: 8000
         type:
             docker_image:
-                image: "hello-world:latest"
+                image: hello-world:latest
       - name: ui
         execution:
             provides:
                 services:
-                  - name: "http"
+                  - name: http
                     http: 80
             requires:
                 services:

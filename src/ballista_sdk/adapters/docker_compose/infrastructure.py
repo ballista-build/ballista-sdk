@@ -74,10 +74,10 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
 
             subprocess.run(args)
 
-    async def deploy(self, bolt: Bolt, environment: Environment):
+    async def deploy(self, environment: Environment, bolt: Bolt, *, wait: bool = False):
         resource_providers, service_providers = await resolve_artifact_requirements(self, environment, bolt)
 
-        execution_parameters = await self.get_execution_parameters(bolt, environment)
+        execution_parameters = await self.get_execution_parameters(environment, bolt)
 
         # This generated Docker Compose Project will have depends_on entries for resources
         deploy_project = self.generate_docker_compose_project_from_bolt(
@@ -102,19 +102,21 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
             raise Exception(deploy_dict | platform_project.model_dump())
 
         commands = ["up", "--detach", "--remove-orphans"]
+        if wait:
+            commands.append("--wait")
 
         self._call_compose(deploy_project, commands)
 
-    async def get_execution_parameters(self, bolt: Bolt, environment: Environment) -> ExecutionParameters:
+    async def get_execution_parameters(self, environment: Environment, bolt: Bolt) -> ExecutionParameters:
         return self.execution_parameters
 
     def get_development_environment(self, name: str, title: str) -> Environment:
         return Environment(name=name, tier=EnvironmentTier.DEVELOPMENT, title=title)
 
-    async def interact(self, bolt: Bolt, environment: Environment):
+    async def interact(self, environment: Environment, bolt: Bolt):
         resource_providers, service_providers = await resolve_artifact_requirements(self, environment, bolt)
 
-        execution_parameters = await self.get_execution_parameters(bolt, environment)
+        execution_parameters = await self.get_execution_parameters(environment, bolt)
 
         # This generated Docker Compose Project will have depends_on entries for resources
         deploy_project = self.generate_docker_compose_project_from_bolt(
@@ -142,7 +144,7 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
 
     async def list_artifacts(
         self,
-        environments: Collection[Environment],
+        environment: Environment,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -157,22 +159,22 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
             executable=executable,
         )
 
-    async def list_artifact_types(self, environments: Collection[Environment]) -> list[ArtifactType]:
+    async def list_artifact_types(self, environment: Environment) -> list[ArtifactType]:
         return [ArtifactType(name="docker_image", title="Docker Image")]
 
     async def list_bolts(
-        self, environments: Collection[Environment], *, project_names: Collection[str] | None = None
+        self, environment: Environment, *, project_names: Collection[str] | None = None
     ) -> list[BoltReference]:
         return BoltInspector.list_bolts(self._bolts, project_names=project_names)
 
     async def list_projects(
-        self, environments: Collection[Environment], *, project_names: Collection[str] | None = None
+        self, environment: Environment, *, project_names: Collection[str] | None = None
     ) -> list[ProjectReference]:
         return BoltInspector.list_projects(self._bolts, project_names=project_names)
 
     async def list_provided_resources(
         self,
-        environments: Collection[Environment],
+        environment: Environment,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -186,7 +188,7 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
 
     async def list_provided_services(
         self,
-        environments: Collection[Environment],
+        environment: Environment,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -196,69 +198,19 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
     ) -> list[ResolvedProvidedService]:
         """List Provided Services with a providing ArtifactReference in the specified Environment."""
 
-        # Only supports a single environment
-        environment = next(iter(environments))
-        bolt_provided_virtual_services = []
-        artifact_provided_services = []
-
-        for bolt in self._bolts:
-            if project_names and bolt.project not in project_names:
-                continue
-
-            bolt_provided_virtual_services.extend(
-                [
-                    ResolvedProvidedService(
-                        provided_service=vps.service,
-                        artifact_reference=ArtifactReference(
-                            project_name=bolt.project,
-                            artifact_name=vps.artifact,
-                            version=bolt.version,
-                        ),
-                        host=vps.ipv4_address,
-                    )
-                    for vps in bolt.provides.services
-                    if (not artifact_names or vps.artifact in artifact_names)
-                    and (not service_names or vps.service.name in service_names)
-                ]
-            )
-
-            execution_parameters = await self.get_execution_parameters(bolt, environment)
-            for artifact in bolt.artifacts:
-                if artifact_names and artifact.name not in artifact_names:
-                    continue
-
-                if not artifact.execution or not artifact.execution.provides:
-                    continue
-
-                artifact_execution_parameters = execution_parameters.params_for_artifact(environment, bolt, artifact)
-
-                for service in artifact.execution.provides.services:
-                    if service_names and service.name not in service_names:
-                        continue
-
-                    host = service.name
-                    if externalized:
-                        externalization = artifact_execution_parameters.external_services.get(service.name)
-                        if externalization is None or not externalization.host:
-                            continue
-
-                        host = externalization.host
-
-                    artifact_provided_services.append(
-                        ResolvedProvidedService(
-                            provided_service=service,
-                            artifact_reference=ArtifactReference(
-                                project_name=bolt.project, artifact_name=artifact.name, version=bolt.version
-                            ),
-                            host=host,
-                        )
-                    )
-
-        return bolt_provided_virtual_services + artifact_provided_services
+        return BoltInspector.list_provided_services(
+            self._bolts,
+            project_names=project_names,
+            artifact_names=artifact_names,
+            service_names=service_names,
+            service_types=service_types,
+            environment=environment if externalized else None,
+            execution_parameters=self.execution_parameters if externalized else None,
+        )
 
     async def list_resource_requirements(
         self,
-        environments: Collection[Environment],
+        environment: Environment,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -278,7 +230,7 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
 
     async def list_service_requirements(
         self,
-        environments: Collection[Environment],
+        environment: Environment,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -323,7 +275,7 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
         self, environment: Environment, provided_resource_reference: ProvidedResourceReference
     ) -> ResolvedProvidedResource:
         for resolved_provided_resource in await self.list_provided_resources(
-            [environment],
+            environment,
             project_names=[provided_resource_reference.project_name],
             resource_names=[provided_resource_reference.resource_name],
         ):
@@ -339,7 +291,7 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
         externalized: bool = False,
     ) -> ResolvedProvidedService:
         for resolved_provided_service in await self.list_provided_services(
-            [environment],
+            environment,
             project_names=[provided_service_reference.project_name],
             artifact_names=[provided_service_reference.artifact_name],
             service_names=[provided_service_reference.service_name],
@@ -369,12 +321,13 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
                 artifact_name=service_requirement.artifact_name,
                 service_name=service_requirement.service_name,
             ),
+            externalized=externalized,
         )
 
-    async def remove(self, bolt: Bolt, environment: Environment):
+    async def remove(self, environment: Environment, bolt: Bolt, *, wait: bool = False):
         resource_providers, service_providers = await resolve_artifact_requirements(self, environment, bolt)
 
-        execution_parameters = await self.get_execution_parameters(bolt, environment)
+        execution_parameters = await self.get_execution_parameters(environment, bolt)
 
         # This generated Docker Compose Project will have depends_on entries for resources
         deploy_project = self.generate_docker_compose_project_from_bolt(

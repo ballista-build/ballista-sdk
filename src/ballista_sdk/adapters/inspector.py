@@ -3,6 +3,8 @@ from collections.abc import Collection, Iterable
 from ballista_sdk.api.v1 import (
     Artifact,
     Bolt,
+    Environment,
+    ExecutionParameters,
     ResourceRequirement,
     ResourceStatus,
     ServiceRequirement,
@@ -100,24 +102,21 @@ class BoltInspector:
         ]
 
     @staticmethod
-    def list_provided_services(
+    def list_virtual_provided_services(
         bolts: Iterable[Bolt],
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
         service_names: Collection[str] | None = None,
         service_types: Collection[ServiceType] | None = None,
-        externalized: bool = False,
     ) -> list[ResolvedProvidedService]:
-        """List ProvidedServices with the providing ArtifactReference in the specified Bolts."""
-        bolt_provided_virtual_services = []
-        artifact_provided_services = []
+        provided_services = []
 
         for bolt in bolts:
             if project_names and bolt.project not in project_names:
                 continue
 
-            bolt_provided_virtual_services.extend(
+            provided_services.extend(
                 [
                     ResolvedProvidedService(
                         provided_service=vps.service,
@@ -134,8 +133,31 @@ class BoltInspector:
                 ]
             )
 
-            if externalized:
-                # Skip artifact services, as we don't know how they are externalized
+        return provided_services
+
+    @staticmethod
+    def list_provided_services(
+        bolts: Iterable[Bolt],
+        *,
+        project_names: Collection[str] | None = None,
+        artifact_names: Collection[str] | None = None,
+        service_names: Collection[str] | None = None,
+        service_types: Collection[ServiceType] | None = None,
+        environment: Environment | None = None,
+        execution_parameters: ExecutionParameters | None = None,
+    ) -> list[ResolvedProvidedService]:
+        """List ProvidedServices with the providing ArtifactReference in the specified Bolts."""
+        bolt_provided_virtual_services = BoltInspector.list_virtual_provided_services(
+            bolts,
+            project_names=project_names,
+            artifact_names=artifact_names,
+            service_names=service_names,
+            service_types=service_types,
+        )
+
+        artifact_provided_services = []
+        for bolt in bolts:
+            if project_names and bolt.project not in project_names:
                 continue
 
             for artifact in bolt.artifacts:
@@ -145,8 +167,21 @@ class BoltInspector:
                 if not artifact.execution or not artifact.execution.provides:
                     continue
 
-                artifact_provided_services.extend(
-                    [
+                for service in artifact.execution.provides.services:
+                    if service_names and service.name not in service_names:
+                        continue
+
+                    service_host = service.name
+                    if environment and execution_parameters:
+                        service_execution_parameters = execution_parameters.external_service_params_by_name(
+                            environment.name, bolt.project, artifact.name, service.name
+                        )
+                        if not service_execution_parameters.host:
+                            continue
+
+                        service_host = service_execution_parameters.host
+
+                    artifact_provided_services.append(
                         ResolvedProvidedService(
                             provided_service=service,
                             artifact_reference=ArtifactReference(
@@ -154,12 +189,9 @@ class BoltInspector:
                                 artifact_name=artifact.name,
                                 version=bolt.version,
                             ),
-                            host=service.name,
+                            host=service_host,
                         )
-                        for service in artifact.execution.provides.services
-                        if not service_names or service.name in service_names
-                    ]
-                )
+                    )
 
         return bolt_provided_virtual_services + artifact_provided_services
 
@@ -281,7 +313,8 @@ class BoltInspector:
         bolts: Iterable[Bolt],
         service_requirement: ServiceRequirement,
         *,
-        externalized: bool = False,
+        environment: Environment | None = None,
+        execution_parameters: ExecutionParameters | None = None,
     ) -> ResolvedProvidedService:
         """Resolves a `ServiceRequirement` in the specified `Environment`, returning a Service with the providing ArtifactReference. Raises UnknownService if dependency cannot be met."""
         for match in cls.list_provided_services(
@@ -289,7 +322,8 @@ class BoltInspector:
             project_names=[service_requirement.project_name],
             artifact_names=[service_requirement.artifact_name],
             service_names=[service_requirement.service_name],
-            externalized=externalized,
+            environment=environment,
+            execution_parameters=execution_parameters,
         ):
             return match
 

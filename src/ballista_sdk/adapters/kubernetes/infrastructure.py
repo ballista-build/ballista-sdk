@@ -86,12 +86,12 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
     async def _get_api_client(self, environment: KubernetesAPIEnvironment) -> ApiClient:
         return get_environment_apiclient(environment)
 
-    async def deploy(self, bolt: Bolt, environment: KubernetesAPIEnvironment):
+    async def deploy(self, environment: KubernetesAPIEnvironment, bolt: Bolt, *, wait: bool = False):
         resource_providers, service_providers = await resolve_artifact_requirements(self, environment, bolt)
 
         environment_config = get_environment_config(environment)
 
-        execution_parameters = await self.get_execution_parameters(bolt, environment)
+        execution_parameters = await self.get_execution_parameters(environment, bolt)
 
         bolt_resources, all_artifact_resources = self.generate_bolt_resources(
             bolt=bolt,
@@ -117,21 +117,35 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             except Exception:
                 LOGGER.exception("Error applying resource.")
 
-    async def get_execution_parameters(self, bolt: Bolt, environment: KubernetesAPIEnvironment) -> ExecutionParameters:
-        api_client = await self._get_api_client(environment)
+    async def _get_initial_execution_parameters(self) -> DefaultExecutionParameters:
+        return DefaultExecutionParameters()
+
+    async def get_execution_parameters(self, environment: KubernetesAPIEnvironment, bolt: Bolt) -> ExecutionParameters:
+        return await self._get_execution_parameters(
+            await self._get_api_client(environment), environment, project_names=[bolt.project]
+        )
+
+    async def _get_execution_parameters(
+        self,
+        api_client: ApiClient,
+        environment: KubernetesAPIEnvironment,
+        *,
+        project_names: Collection[str] | None = None,
+        artifact_names: Collection[str] | None = None,
+        service_names: Collection[str] | None = None,
+    ) -> ExecutionParameters:
         corev1_api = client.CoreV1Api(api_client=api_client)
         appsv1_api = client.AppsV1Api(api_client=api_client)
         networkingv1_api = client.NetworkingV1Api(api_client=api_client)
 
         # Get initial from somewhere
-        initial = DefaultExecutionParameters()
+        initial = await self._get_initial_execution_parameters()
         execution_parameters = ExecutionParameters(initial=initial)
 
         environment_label_selector = ",".join(
             [
                 f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
                 f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
-                f"{primitives.METADATA_LABEL_ENVIRONMENT_TIER}={environment.tier}",
             ]
         )
 
@@ -153,64 +167,79 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             except ValidationError:
                 pass
 
-        project_label_selector = ",".join(
-            [environment_label_selector, f"{primitives.METADATA_LABEL_APP_PART_OF}={bolt.project}"]
-        )
+        if project_names:
+            project_label_selector = ",".join(
+                [environment_label_selector, f"{primitives.METADATA_LABEL_APP_PART_OF} IN ({','.join(project_names)})"]
+            )
+        else:
+            project_label_selector = f"{environment_label_selector},{primitives.METADATA_LABEL_APP_PART_OF}"
 
         # TODO: Nothing for Project parameters
 
+        if artifact_names:
+            artifact_label_selector = (
+                f"{project_label_selector},{primitives.METADATA_LABEL_APP_NAME} IN ({','.join(artifact_names)})"
+            )
+        else:
+            artifact_label_selector = f"{project_label_selector},{primitives.METADATA_LABEL_APP_NAME}"
+
         # Artifact parameters are on Deployments
-        deployment_response = appsv1_api.list_deployment_for_all_namespaces(
-            label_selector=f"{project_label_selector},{primitives.METADATA_LABEL_APP_NAME}"
-        )
+        deployment_response = appsv1_api.list_deployment_for_all_namespaces(label_selector=artifact_label_selector)
         for deployment in deployment_response.items:
             if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
                 continue
 
             metadata_labels = deployment.metadata.labels
-            environment_name = metadata_labels.get(primitives.METADATA_LABEL_ENVIRONMENT)
-            project_name = metadata_labels.get(primitives.METADATA_LABEL_APP_PART_OF)
+            artifact_environment_name = metadata_labels.get(primitives.METADATA_LABEL_ENVIRONMENT)
+            artifact_project_name = metadata_labels.get(primitives.METADATA_LABEL_APP_PART_OF)
             artifact_name = metadata_labels.get(primitives.METADATA_LABEL_APP_NAME)
             annotation = deployment.metadata.annotations.get(
                 primitives.METADATA_ANNOTATION_DEFAULT_EXECUTION_PARAMETERS
             )
-            if not environment_name or not project_name or not artifact_name or not annotation:
+            if not artifact_environment_name or not artifact_project_name or not artifact_name or not annotation:
                 continue
 
             try:
                 default_execution_parameters = DefaultExecutionParameters.model_validate_json(annotation)
-                execution_parameters.artifacts[(environment_name, project_name, artifact_name)] = (
+                execution_parameters.artifacts[(artifact_environment_name, artifact_project_name, artifact_name)] = (
                     default_execution_parameters
                 )
             except ValidationError:
                 pass
 
-        # List all ingresses with the appropriate labels
-        ingress_response = networkingv1_api.list_ingress_for_all_namespaces(
-            label_selector=f"{project_label_selector},{primitives.METADATA_LABEL_APP_NAME}"
-        )
+        # List all appropriate Ingresses; this is where explicit ExternalizedService data is.
+        ingress_response = networkingv1_api.list_ingress_for_all_namespaces(label_selector=artifact_label_selector)
         for ingress in ingress_response.items:
             if not ingress.metadata or not ingress.metadata.labels or not ingress.metadata.annotations:
                 continue
 
             metadata_labels = ingress.metadata.labels
-            environment_name = metadata_labels.get(primitives.METADATA_LABEL_ENVIRONMENT)
-            project_name = metadata_labels.get(primitives.METADATA_LABEL_APP_PART_OF)
+            artifact_environment_name = metadata_labels.get(primitives.METADATA_LABEL_ENVIRONMENT)
+            artifact_project_name = metadata_labels.get(primitives.METADATA_LABEL_APP_PART_OF)
             artifact_name = metadata_labels.get(primitives.METADATA_LABEL_APP_NAME)
-            service_name = metadata_labels.get(primitives.METADATA_LABEL_SERVICE)
+            artifact_service_name = metadata_labels.get(primitives.METADATA_LABEL_SERVICE)
             annotation = ingress.metadata.annotations.get(primitives.METADATA_ANNOTATION_EXTERNALIZED_SERVICE)
-            if not environment_name or not project_name or not artifact_name or not service_name or not annotation:
+            if (
+                not artifact_environment_name
+                or not artifact_project_name
+                or not artifact_name
+                or not artifact_service_name
+                or not annotation
+            ):
+                continue
+
+            if service_names and artifact_service_name in service_names:
                 continue
 
             try:
                 externalized_service = ExternalizedServiceParameters.model_validate_json(annotation)
                 execution_parameters.external_services[
-                    (environment_name, project_name, artifact_name, service_name)
+                    (artifact_environment_name, artifact_project_name, artifact_name, artifact_service_name)
                 ] = externalized_service
             except ValidationError:
                 pass
 
-        # Volumes are stuffed in ???
+        # Volumes are stuffed in PVCs
         return execution_parameters
 
     def get_development_environment(self, name: str, title: str) -> KubernetesAPIEnvironment:
@@ -224,12 +253,12 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             kubeconfig_context=self._kubeconfig_context,
         )
 
-    async def interact(self, bolt: Bolt, environment: KubernetesAPIEnvironment):
+    async def interact(self, environment: KubernetesAPIEnvironment, bolt: Bolt):
         raise NotImplementedError("No interactive session support.")
 
     async def list_artifacts(
         self,
-        environments: Collection[KubernetesAPIEnvironment],
+        environment: KubernetesAPIEnvironment,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -239,7 +268,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         artifacts = []
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
-            f"{primitives.METADATA_LABEL_ENVIRONMENT} in ({','.join([environment.name for environment in environments])})",
+            f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
         ]
 
         if project_names:
@@ -247,30 +276,34 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         if artifact_names:
             labels.append(f"{primitives.METADATA_LABEL_APP_NAME} in ({','.join(artifact_names)})")
 
-        for environment in environments:
-            api_client = await self._get_api_client(environment)
+        api_client = await self._get_api_client(environment)
 
-            api = client.AppsV1Api(api_client)
-            deployments = api.list_deployment_for_all_namespaces(label_selector=",".join(labels))
+        api = client.AppsV1Api(api_client)
+        deployments = api.list_deployment_for_all_namespaces(label_selector=",".join(labels))
 
-            for deployment in deployments.items:
-                if not deployment.metadata or not deployment.metadata.labels:
-                    continue
+        for deployment in deployments.items:
+            if not deployment.metadata or not deployment.metadata.labels:
+                continue
 
-                artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
-                if not artifact_reference:
-                    continue
+            artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
+            if not artifact_reference:
+                continue
 
-                artifacts.append(artifact_reference)
+            if buildable is not None:
+                pass
+            if executable is not None:
+                pass
+
+            artifacts.append(artifact_reference)
 
         return artifacts
 
-    async def list_artifact_types(self, environments: Collection[KubernetesAPIEnvironment]) -> list[ArtifactType]:
+    async def list_artifact_types(self, environment: KubernetesAPIEnvironment) -> list[ArtifactType]:
         return [ArtifactType(name="docker_image", title="Docker Image")]
 
     async def list_bolts(
         self,
-        environments: Collection[KubernetesAPIEnvironment],
+        environment: KubernetesAPIEnvironment,
         *,
         project_names: Collection[str] | None = None,
     ) -> list[BoltReference]:
@@ -278,29 +311,28 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
-            f"{primitives.METADATA_LABEL_ENVIRONMENT} in ({','.join([environment.name for environment in environments])})",
+            f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
         ]
 
         if project_names:
             labels.append(f"{primitives.METADATA_LABEL_APP_PART_OF} in ({','.join(project_names)})")
 
-        for environment in environments:
-            api_client = await self._get_api_client(environment)
+        api_client = await self._get_api_client(environment)
 
-            api = client.AppsV1Api(api_client)
-            deployments = api.list_deployment_for_all_namespaces(label_selector=",".join(labels))
+        api = client.AppsV1Api(api_client)
+        deployments = api.list_deployment_for_all_namespaces(label_selector=",".join(labels))
 
-            for deployment in deployments.items:
-                if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
-                    continue
+        for deployment in deployments.items:
+            if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
+                continue
 
-                project_name = deployment.metadata.labels.get(primitives.METADATA_LABEL_APP_PART_OF)
-                version = deployment.metadata.labels.get(primitives.METADATA_LABEL_APP_VERSION)
-                if not project_name or not version:
-                    continue
+            project_name = deployment.metadata.labels.get(primitives.METADATA_LABEL_APP_PART_OF)
+            version = deployment.metadata.labels.get(primitives.METADATA_LABEL_APP_VERSION)
+            if not project_name or not version:
+                continue
 
-                bolt = BoltReference(project_name=project_name, version=version)
-                bolts.add(bolt)
+            bolt = BoltReference(project_name=project_name, version=version)
+            bolts.add(bolt)
 
         return list(bolts)
 
@@ -313,79 +345,77 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             persist_config=(self._kubeconfig_file is None),
         )
 
-        with api_client:
-            # TODO: We don't have an Environment type, so use Namespace with labels for now.
-            corev1_api = client.CoreV1Api(api_client=api_client)
-            namespace_response = corev1_api.list_namespace(
-                label_selector=f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY},{primitives.METADATA_LABEL_ENVIRONMENT},{primitives.METADATA_LABEL_ENVIRONMENT_TIER}",
-            )
+        # TODO: We don't have an Environment type, so use Namespace with labels for now.
+        corev1_api = client.CoreV1Api(api_client=api_client)
+        namespace_response = corev1_api.list_namespace(
+            label_selector=f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY},{primitives.METADATA_LABEL_ENVIRONMENT},{primitives.METADATA_LABEL_ENVIRONMENT_TIER}",
+        )
 
-            for namespace in namespace_response.items:
-                if not namespace.metadata or not namespace.metadata.labels or not namespace.metadata.annotations:
-                    continue
+        for namespace in namespace_response.items:
+            if not namespace.metadata or not namespace.metadata.labels or not namespace.metadata.annotations:
+                continue
 
-                environment_name = namespace.metadata.labels.get(primitives.METADATA_LABEL_ENVIRONMENT)
-                environment_tier = namespace.metadata.labels.get(primitives.METADATA_LABEL_ENVIRONMENT_TIER)
-                annotation = namespace.metadata.annotations.get(primitives.METADATA_ANNOTATION_ENVIRONMENT)
+            environment_name = namespace.metadata.labels.get(primitives.METADATA_LABEL_ENVIRONMENT)
+            environment_tier = namespace.metadata.labels.get(primitives.METADATA_LABEL_ENVIRONMENT_TIER)
+            annotation = namespace.metadata.annotations.get(primitives.METADATA_ANNOTATION_ENVIRONMENT)
 
-                if not environment_name or not environment_tier or not annotation:
-                    continue
+            if not environment_name or not environment_tier or not annotation:
+                continue
 
-                try:
-                    environment = Environment.model_validate_json(annotation)
+            try:
+                environment = Environment.model_validate_json(annotation)
 
-                    environments.append(
-                        KubernetesAPIEnvironment(
-                            name=environment.name,
-                            tier=environment.tier,
-                            title=environment.title,
-                            kubeconfig_file=self._kubeconfig_file,
-                            kubeconfig_context=self._kubeconfig_context,
-                        )
+                environments.append(
+                    KubernetesAPIEnvironment(
+                        name=environment.name,
+                        tier=environment.tier,
+                        title=environment.title,
+                        kubeconfig_file=self._kubeconfig_file,
+                        kubeconfig_context=self._kubeconfig_context,
                     )
+                )
 
-                except ValidationError:
-                    raise
+            except ValidationError:
+                raise
 
         return environments
 
     async def list_projects(
-        self, environments: Collection[KubernetesAPIEnvironment], *, project_names: Collection[str] | None = None
+        self, environment: KubernetesAPIEnvironment, *, project_names: Collection[str] | None = None
     ) -> list[ProjectReference]:
         projects: set[ProjectReference] = set()
 
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
-            f"{primitives.METADATA_LABEL_ENVIRONMENT} in ({','.join([environment.name for environment in environments])})",
+            f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
         ]
 
         if project_names:
             labels.append(f"{primitives.METADATA_LABEL_APP_PART_OF} in ({','.join(project_names)})")
 
-        for environment in environments:
-            api_client = await self._get_api_client(environment)
+        api_client = await self._get_api_client(environment)
 
-            # 1:1 ExecutableArtifact:Deployment
-            api = client.AppsV1Api(api_client)
-            deployments = api.list_deployment_for_all_namespaces(label_selector=",".join(labels))
+        # 1:1 ExecutableArtifact:Deployment
+        api = client.AppsV1Api(api_client)
+        deployments = api.list_deployment_for_all_namespaces(label_selector=",".join(labels))
 
-            for deployment in deployments.items:
-                if not deployment.metadata or not deployment.metadata.labels:
-                    continue
+        for deployment in deployments.items:
+            if not deployment.metadata or not deployment.metadata.labels:
+                continue
 
-                metadata_labels = deployment.metadata.labels
-                project_name = metadata_labels.get(primitives.METADATA_LABEL_APP_PART_OF)
+            metadata_labels = deployment.metadata.labels
+            project_name = metadata_labels.get(primitives.METADATA_LABEL_APP_PART_OF)
 
-                if not project_name:
-                    continue
+            if not project_name:
+                continue
 
-                projects.add(ProjectReference(project_name=project_name))
+            projects.add(ProjectReference(project_name=project_name))
 
         return list(projects)
 
     async def list_provided_resources(
         self,
-        environments: Collection[KubernetesAPIEnvironment],
+        environment: KubernetesAPIEnvironment,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -396,7 +426,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
-            f"{primitives.METADATA_LABEL_ENVIRONMENT} in ({','.join([environment.name for environment in environments])})",
+            f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
         ]
 
         if project_names:
@@ -406,41 +436,40 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         # Always look for any resource as we can't attach individual Resources until we get CRDs
         labels.append(primitives.METADATA_LABEL_RESOURCES)
 
-        for environment in environments:
-            api_client = await self._get_api_client(environment)
-            api = client.AppsV1Api(api_client)
+        api_client = await self._get_api_client(environment)
+        api = client.AppsV1Api(api_client)
 
-            # TODO: To support VirtualProvidedResources, we will need a different place to store the information for Resources.
-            for deployment in api.list_deployment_for_all_namespaces(label_selector=",".join(labels)).items:
-                if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
+        # TODO: To support VirtualProvidedResources, we will need a different place to store the information for Resources.
+        for deployment in api.list_deployment_for_all_namespaces(label_selector=",".join(labels)).items:
+            if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
+                continue
+
+            artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
+            # We need to decode the entire Artifact JSON to get the ProvidedResources YIKES
+            annotation = deployment.metadata.annotations.get(primitives.METADATA_ANNOTATION_ARTIFACT)
+            if not artifact_reference or not annotation:
+                continue
+
+            try:
+                artifact = Artifact.model_validate_json(annotation)
+                if not artifact.execution or not artifact.execution.provides.resources:
                     continue
 
-                artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
-                # We need to decode the entire Artifact JSON to get the ProvidedResources YIKES
-                annotation = deployment.metadata.annotations.get(primitives.METADATA_ANNOTATION_ARTIFACT)
-                if not artifact_reference or not annotation:
-                    continue
-
-                try:
-                    artifact = Artifact.model_validate_json(annotation)
-                    if not artifact.execution or not artifact.execution.provides.resources:
-                        continue
-
-                    for provided_resource in artifact.execution.provides.resources:
-                        if not resource_names or provided_resource.name in resource_names:
-                            provided_resources.append(
-                                ResolvedProvidedResource(
-                                    provided_resource=provided_resource, artifact_reference=artifact_reference
-                                )
+                for provided_resource in artifact.execution.provides.resources:
+                    if not resource_names or provided_resource.name in resource_names:
+                        provided_resources.append(
+                            ResolvedProvidedResource(
+                                provided_resource=provided_resource, artifact_reference=artifact_reference
                             )
-                except ValidationError:
-                    pass
+                        )
+            except ValidationError:
+                pass
 
         return provided_resources
 
     async def list_provided_services(
         self,
-        environments: Collection[KubernetesAPIEnvironment],
+        environment: KubernetesAPIEnvironment,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -452,7 +481,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
-            f"{primitives.METADATA_LABEL_ENVIRONMENT} in ({','.join([environment.name for environment in environments])})",
+            f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
         ]
 
         if project_names:
@@ -464,38 +493,62 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         else:
             labels.append(primitives.METADATA_LABEL_SERVICE)
 
-        for environment in environments:
-            api_client = await self._get_api_client(environment)
-            api = client.CoreV1Api(api_client)
+        api_client = await self._get_api_client(environment)
+        api = client.CoreV1Api(api_client)
 
-            # TODO: To support VirtualProvidedServices, we will need a different place to store the information for Services.
-            for service in api.list_service_for_all_namespaces(label_selector=",".join(labels)).items:
-                if not service.metadata or not service.metadata.labels or not service.metadata.annotations:
-                    continue
+        if externalized:
+            execution_parameters = await self._get_execution_parameters(
+                api_client,
+                environment,
+                project_names=project_names,
+                artifact_names=artifact_names,
+                service_names=service_names,
+            )
+        else:
+            execution_parameters = None
 
-                artifact_reference = _get_artifact_reference_from_metadata(service.metadata)
-                annotation = service.metadata.annotations.get(primitives.METADATA_ANNOTATION_SERVICE)
-                if not artifact_reference or not annotation:
-                    continue
+        # TODO: To support VirtualProvidedServices, we will need a different place to store the information for Services.
+        for service in api.list_service_for_all_namespaces(label_selector=",".join(labels)).items:
+            if not service.metadata or not service.metadata.labels or not service.metadata.annotations:
+                continue
 
-                try:
-                    provided_service = ProvidedService.model_validate_json(annotation)
-                    host = f"{service.metadata.name}.{service.metadata.namespace}.svc.cluster.local"
-                    provided_services.append(
-                        ResolvedProvidedService(
-                            provided_service=provided_service,
-                            artifact_reference=artifact_reference,
-                            host=host,
-                        )
+            artifact_reference = _get_artifact_reference_from_metadata(service.metadata)
+            annotation = service.metadata.annotations.get(primitives.METADATA_ANNOTATION_SERVICE)
+            if not artifact_reference or not annotation:
+                continue
+
+            try:
+                provided_service = ProvidedService.model_validate_json(annotation)
+                if execution_parameters:
+                    service_params = execution_parameters.external_service_params_by_name(
+                        environment.name,
+                        artifact_reference.project_name,
+                        artifact_reference.artifact_name,
+                        provided_service.name,
                     )
-                except ValidationError:
-                    pass
+                    if not service_params.host:
+                        continue
+
+                    host = service_params.host
+
+                else:
+                    host = f"{service.metadata.name}.{service.metadata.namespace}.svc.cluster.local"
+
+                provided_services.append(
+                    ResolvedProvidedService(
+                        provided_service=provided_service,
+                        artifact_reference=artifact_reference,
+                        host=host,
+                    )
+                )
+            except ValidationError:
+                pass
 
         return provided_services
 
     async def list_resource_requirements(
         self,
-        environments: Collection[KubernetesAPIEnvironment],
+        environment: KubernetesAPIEnvironment,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -507,7 +560,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
-            f"{primitives.METADATA_LABEL_ENVIRONMENT} in ({','.join([environment.name for environment in environments])})",
+            f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
         ]
 
         if project_names:
@@ -515,51 +568,50 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         if artifact_names:
             labels.append(f"{primitives.METADATA_LABEL_APP_NAME} in ({','.join(artifact_names)})")
 
-        for environment in environments:
-            api_client = await self._get_api_client(environment)
+        api_client = await self._get_api_client(environment)
 
-            api = client.AppsV1Api(api_client)
-            deployments = api.list_deployment_for_all_namespaces(label_selector=",".join(labels))
+        api = client.AppsV1Api(api_client)
+        deployments = api.list_deployment_for_all_namespaces(label_selector=",".join(labels))
 
-            for deployment in deployments.items:
-                if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
+        for deployment in deployments.items:
+            if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
+                continue
+
+            artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
+            annotation = deployment.metadata.annotations.get(primitives.METADATA_ANNOTATION_ARTIFACT)
+            if not artifact_reference or not annotation:
+                continue
+
+            try:
+                artifact = Artifact.model_validate_json(annotation)
+                if not artifact.execution or not artifact.execution.requires.resources:
                     continue
 
-                artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
-                annotation = deployment.metadata.annotations.get(primitives.METADATA_ANNOTATION_ARTIFACT)
-                if not artifact_reference or not annotation:
-                    continue
-
-                try:
-                    artifact = Artifact.model_validate_json(annotation)
-                    if not artifact.execution or not artifact.execution.requires.resources:
+                for resource_requirement in artifact.execution.requires.resources:
+                    if resource_project_names and resource_requirement.project_name not in resource_project_names:
                         continue
 
-                    for resource_requirement in artifact.execution.requires.resources:
-                        if resource_project_names and resource_requirement.project_name not in resource_project_names:
-                            continue
+                    if resource_names and resource_requirement.resource_name not in resource_names:
+                        continue
 
-                        if resource_names and resource_requirement.resource_name not in resource_names:
-                            continue
-
-                        resources_required.append(
-                            (
-                                artifact_reference,
-                                ProvidedResourceReference(
-                                    project_name=resource_requirement.project_name,
-                                    resource_name=resource_requirement.resource_name,
-                                ),
-                                ResourceStatus.AVAILABLE,
-                            )
+                    resources_required.append(
+                        (
+                            artifact_reference,
+                            ProvidedResourceReference(
+                                project_name=resource_requirement.project_name,
+                                resource_name=resource_requirement.resource_name,
+                            ),
+                            ResourceStatus.AVAILABLE,
                         )
-                except ValidationError:
-                    pass
+                    )
+            except ValidationError:
+                pass
 
         return resources_required
 
     async def list_service_requirements(
         self,
-        environments: Collection[KubernetesAPIEnvironment],
+        environment: KubernetesAPIEnvironment,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -572,7 +624,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
-            f"{primitives.METADATA_LABEL_ENVIRONMENT} in ({','.join([environment.name for environment in environments])})",
+            f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
         ]
 
         if project_names:
@@ -580,51 +632,50 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         if artifact_names:
             labels.append(f"{primitives.METADATA_LABEL_APP_NAME} in ({','.join(artifact_names)})")
 
-        for environment in environments:
-            api_client = await self._get_api_client(environment)
+        api_client = await self._get_api_client(environment)
 
-            api = client.AppsV1Api(api_client)
-            deployments = api.list_deployment_for_all_namespaces(label_selector=",".join(labels))
+        api = client.AppsV1Api(api_client)
+        deployments = api.list_deployment_for_all_namespaces(label_selector=",".join(labels))
 
-            for deployment in deployments.items:
-                if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
+        for deployment in deployments.items:
+            if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
+                continue
+
+            artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
+            annotation = deployment.metadata.annotations.get(primitives.METADATA_ANNOTATION_ARTIFACT)
+            if not artifact_reference or not annotation:
+                continue
+
+            try:
+                artifact = Artifact.model_validate_json(annotation)
+                if not artifact.execution or not artifact.execution.requires.services:
                     continue
 
-                artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
-                annotation = deployment.metadata.annotations.get(primitives.METADATA_ANNOTATION_ARTIFACT)
-                if not artifact_reference or not annotation:
-                    continue
-
-                try:
-                    artifact = Artifact.model_validate_json(annotation)
-                    if not artifact.execution or not artifact.execution.requires.services:
+                for service_requirement in artifact.execution.requires.services:
+                    if service_project_names and service_requirement.project_name not in service_project_names:
                         continue
 
-                    for service_requirement in artifact.execution.requires.services:
-                        if service_project_names and service_requirement.project_name not in service_project_names:
-                            continue
+                    if service_artifact_names and service_requirement.artifact_name not in service_artifact_names:
+                        continue
 
-                        if service_artifact_names and service_requirement.artifact_name not in service_artifact_names:
-                            continue
+                    if service_names and service_requirement.service_name not in service_names:
+                        continue
 
-                        if service_names and service_requirement.service_name not in service_names:
-                            continue
+                    if service_types and True:
+                        continue
 
-                        if service_types and True:
-                            continue
-
-                        services_required.append(
-                            (
-                                artifact_reference,
-                                ProvidedServiceReference(
-                                    project_name=service_requirement.project_name,
-                                    artifact_name=service_requirement.artifact_name,
-                                    service_name=service_requirement.service_name,
-                                ),
-                            )
+                    services_required.append(
+                        (
+                            artifact_reference,
+                            ProvidedServiceReference(
+                                project_name=service_requirement.project_name,
+                                artifact_name=service_requirement.artifact_name,
+                                service_name=service_requirement.service_name,
+                            ),
                         )
-                except ValidationError:
-                    pass
+                    )
+            except ValidationError:
+                pass
 
         return services_required
 
@@ -717,7 +768,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         self, environment: KubernetesAPIEnvironment, provided_resource_reference: ProvidedResourceReference
     ) -> ResolvedProvidedResource:
         for provided_resource in await self.list_provided_resources(
-            [environment],
+            environment,
             project_names=[provided_resource_reference.project_name],
             resource_names=[provided_resource_reference.resource_name],
         ):
@@ -733,7 +784,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         externalized: bool = False,
     ) -> ResolvedProvidedService:
         for provided_service in await self.list_provided_services(
-            [environment],
+            environment,
             project_names=[provided_service_reference.project_name],
             artifact_names=[provided_service_reference.artifact_name],
             service_names=[provided_service_reference.service_name],
@@ -767,7 +818,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         )
         return await self.resolve_provided_service_reference(environment, provided_service_reference)
 
-    async def remove(self, bolt: Bolt, environment: KubernetesAPIEnvironment):
+    async def remove(self, environment: KubernetesAPIEnvironment, bolt: Bolt, *, wait: bool = False):
         pass
 
     def _ensure_namespace_exists(self, environment: KubernetesAPIEnvironment, api_client: ApiClient, namespace: str):

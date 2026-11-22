@@ -14,16 +14,20 @@ class BoltRepository[E: Environment = Environment](Protocol):
         """Unique name of the adapter."""
         ...
 
-    async def deploy(self, bolt: Bolt, environment: E):
+    async def deploy(self, environment: E, bolt: Bolt, *, wait: bool = False):
         """Deploy a Bolt to the specified Environment.
 
-        :raises BoltArtifactTypesUnavailable: No Artifacts had fulfilled ArtifactTypes.
+        Params:
+            wait: Block and wait for Bolt to register as healthy.
+
+        Raises:
+            BoltArtifactTypesUnavailable: No Artifacts had fulfilled ArtifactTypes.
         """
         ...
 
     async def list_artifacts(
         self,
-        environments: Collection[E],
+        environment: E,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
@@ -33,23 +37,23 @@ class BoltRepository[E: Environment = Environment](Protocol):
         """List Artifacts from the specified Environments."""
         ...
 
-    async def list_artifact_types(self, environments: Collection[E]) -> Iterable[ArtifactType]:
+    async def list_artifact_types(self, environment: E) -> Iterable[ArtifactType]:
         """List ArtifactTypes available in the specified Environments."""
         ...
 
     async def list_bolts(
-        self, environments: Collection[E], *, project_names: Collection[str] | None = None
+        self, environment: E, *, project_names: Collection[str] | None = None
     ) -> Iterable[BoltReference]:
         """List BoltReferences from the specified Environments."""
         ...
 
     async def list_projects(
-        self, environments: Collection[E], *, project_names: Collection[str] | None = None
+        self, environment: E, *, project_names: Collection[str] | None = None
     ) -> Iterable[ProjectReference]:
         """List ProjectReferences from the specified Environments."""
         ...
 
-    async def remove(self, bolt: Bolt, environment: E):
+    async def remove(self, environment: E, bolt: Bolt, *, wait: bool = False):
         """Remove a Bolt from the specified Environment."""
         ...
 

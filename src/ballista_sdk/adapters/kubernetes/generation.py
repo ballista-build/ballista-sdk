@@ -204,7 +204,7 @@ class KubernetesInfrastructureAdapter[E: Environment = Environment](Infrastructu
                 execution_parameters=execution_parameters,
                 artifact=artifact,
                 artifact_execution=artifact.execution,
-                artifact_execution_parameters=execution_parameters.params_for_artifact(
+                artifact_execution_parameters=execution_parameters.artifact_params(
                     environment=environment, bolt=bolt, artifact=artifact
                 ),
                 resource_providers=resource_providers,

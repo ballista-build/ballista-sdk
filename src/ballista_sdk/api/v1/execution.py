@@ -146,20 +146,42 @@ class ExecutionParameters(BaseModel, frozen=True):
     volumes: dict[tuple[str, str, str, str], VolumeExecutionParameters] = {}
     """environment,project,artifact,volumne"""
 
-    def params_for_artifact(
-        self, environment: Environment, bolt: Bolt, artifact: Artifact
-    ) -> ArtifactExecutionParameters:
+    def external_service_params_by_name(
+        self, environment_name: str, project_name: str, artifact_name: str, service_name: str
+    ) -> ExternalizedServiceParameters:
+        if service_parameters := self.external_services.get(
+            (environment_name, project_name, artifact_name, service_name)
+        ):
+            return service_parameters
+
+        defaults = self._defaults_for_artifact(environment_name, project_name, artifact_name)
+        return defaults.external_service
+
+    def artifact_params(self, environment: Environment, bolt: Bolt, artifact: Artifact) -> ArtifactExecutionParameters:
+        """Get `ArtifactExecutionParameters` for the specified `Artifact` executing in `Environment`."""
         if not artifact.execution:
             return ArtifactExecutionParameters()
 
-        defaults = self.defaults_for_artifact(environment, bolt, artifact)
+        defaults = self._defaults_for_artifact(environment.name, bolt.project, artifact.name)
         default_service = defaults.external_service.model_dump()
         default_volume = defaults.volume.model_dump()
 
+        # Pair each ProvidedService with ExternalizedServiceParameters.
         external_services = {
-            s.name: ExternalizedServiceParameters(**default_service) for s in artifact.execution.provides.services
+            s.name: self.external_services.get(
+                (environment.name, bolt.project, artifact.name, s.name),
+                ExternalizedServiceParameters(**default_service),
+            )
+            for s in artifact.execution.provides.services
         }
-        volumes = {v.name: VolumeExecutionParameters(**default_volume) for v in artifact.execution.requires.volumes}
+
+        # Pair each VolumeRequirement with VolumeExecutionParameters.
+        volumes = {
+            v.name: self.volumes.get(
+                (environment.name, bolt.project, artifact.name, v.name), VolumeExecutionParameters(**default_volume)
+            )
+            for v in artifact.execution.requires.volumes
+        }
 
         return ArtifactExecutionParameters(
             compute=defaults.compute,
@@ -168,18 +190,18 @@ class ExecutionParameters(BaseModel, frozen=True):
             volumes=volumes,
         )
 
-    def defaults_for_artifact(
-        self, environment: Environment, bolt: Bolt, artifact: Artifact
+    def _defaults_for_artifact(
+        self, environment_name: str, project_name: str, artifact_name: str
     ) -> DefaultExecutionParameters:
         defaults = self.initial.model_dump()
 
-        if environment_defaults := self.environments.get(environment.name):
+        if environment_defaults := self.environments.get(environment_name):
             defaults.update(environment_defaults.model_dump())
 
-        if project_defaults := self.projects.get((environment.name, bolt.project)):
+        if project_defaults := self.projects.get((environment_name, project_name)):
             defaults.update(project_defaults.model_dump())
 
-        if artifact_defaults := self.artifacts.get((environment.name, bolt.project, artifact.name)):
+        if artifact_defaults := self.artifacts.get((environment_name, project_name, artifact_name)):
             defaults.update(artifact_defaults.model_dump())
 
         return DefaultExecutionParameters(
@@ -189,21 +211,21 @@ class ExecutionParameters(BaseModel, frozen=True):
             volume=VolumeExecutionParameters(**defaults["volume"]),
         )
 
-    def defaults_for_environment(self, environment: Environment) -> DefaultExecutionParameters:
+    def _defaults_for_environment(self, environment_name: str) -> DefaultExecutionParameters:
         params = self.initial.model_dump()
 
-        if environment_defaults := self.environments.get(environment.name):
+        if environment_defaults := self.environments.get(environment_name):
             params.update(environment_defaults.model_dump())
 
         return DefaultExecutionParameters(**params)
 
-    def defaults_for_project(self, environment: Environment, bolt: Bolt) -> DefaultExecutionParameters:
+    def _defaults_for_project(self, environment_name: str, project_name: str) -> DefaultExecutionParameters:
         defaults = self.initial.model_dump()
 
-        if environment_defaults := self.environments.get(environment.name):
+        if environment_defaults := self.environments.get(environment_name):
             defaults.update(environment_defaults.model_dump())
 
-        if project_defaults := self.projects.get((environment.name, bolt.project)):
+        if project_defaults := self.projects.get((environment_name, project_name)):
             defaults.update(project_defaults.model_dump())
 
         return DefaultExecutionParameters(**defaults)
