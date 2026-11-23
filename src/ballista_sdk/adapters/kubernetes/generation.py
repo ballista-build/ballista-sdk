@@ -466,10 +466,10 @@ def _generate_deployment(
         service_env_name = f"{provider_artifact_reference.project_name}-{provider_artifact_reference.artifact_name}-{provided_service.name}".upper().replace(
             "-", "_"
         )
-        service_requirement_requirement = service_requirement.service_requirement
-        host_key = service_requirement_requirement.get("host-alias", f"{service_env_name}_HOST")
-        port_key = service_requirement_requirement.get("port-alias", f"{service_env_name}_PORT")
-        secure_key = service_requirement_requirement.get("secure-alias", f"{service_env_name}_SECURE")
+        service_instance = service_requirement.service_instance
+        host_key = service_instance.host_alias or f"{service_env_name}_HOST"
+        port_key = service_instance.port_alias or f"{service_env_name}_PORT"
+        secure_key = service_instance.secure_alias or f"{service_env_name}_SECURE"
 
         env.update(
             {

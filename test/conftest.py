@@ -59,10 +59,10 @@ artifacts:
                       - postgres:
                             database:
                                 name: "testdatabase"
-                                name-alias: "ALIASED_DATABASE"
-                                host-alias: "RENAMED_HOST"
-                                port-alias: "OTHER_PORT"
-                                secure-alias: "RETITLED_SECURE"
+                                name_alias: "ALIASED_DATABASE"
+                                host_alias: "RENAMED_HOST"
+                                port_alias: "OTHER_PORT"
+                                secure_alias: "RETITLED_SECURE"
                 secrets:
                       - name: "secret-a"
                         type: "string"
@@ -101,9 +101,9 @@ artifacts:
                   - small-app:
                         backend:
                             api:
-                                host-alias: ALIASED_HOST
-                                port-alias: ALIASED_PORT
-                                secure-alias: ALIASED_SECURE
+                                host_alias: ALIASED_HOST
+                                port_alias: ALIASED_PORT
+                                secure_alias: ALIASED_SECURE
         type:
             docker_image:
                 image: "hello-world:latest"
@@ -179,10 +179,10 @@ artifacts:
                   - resource-provider:
                         resource:
                             name: "mine"
-                            name-alias: DIFFERENT_NAME
-                            host-alias: DIFFERENT_HOST
-                            port-alias: DIFFERENT_PORT
-                            secure-alias: DIFFERENT_SECURE
+                            name_alias: DIFFERENT_NAME
+                            host_alias: DIFFERENT_HOST
+                            port_alias: DIFFERENT_PORT
+                            secure_alias: DIFFERENT_SECURE
         type:
             docker_image:
                 image: "hello-world:latest"

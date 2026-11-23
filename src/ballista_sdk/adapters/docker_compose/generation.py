@@ -271,8 +271,8 @@ class DockerComposeInfrastructureGenerator:
             resource_settings.extend(provided_resource.secrets)
 
             requirement_prefix = resource_requirement.prefix or provided_resource.prefix
-            resource_requirement_requirement = resource_requirement.resource_instance
-            aliased_data = resource_requirement_requirement.__pydantic_extra__ or {}
+            resource_instance = resource_requirement.resource_instance
+            aliased_data = resource_instance.__pydantic_extra__ or {}
 
             # Re-alias the linked services
             resource_service_requirements.extend(
@@ -282,10 +282,10 @@ class DockerComposeInfrastructureGenerator:
                             service_requirement.project_name: {
                                 service_requirement.artifact_name: {
                                     service_requirement.service_name: {
-                                        "host-alias": aliased_data.get("host-alias", f"{requirement_prefix}_HOST"),
-                                        "port-alias": aliased_data.get("port-alias", f"{requirement_prefix}_PORT"),
-                                        "secure-alias": aliased_data.get(
-                                            "secure-alias", f"{requirement_prefix}_SECURE"
+                                        "host_alias": aliased_data.get("host_alias", f"{requirement_prefix}_HOST"),
+                                        "port_alias": aliased_data.get("port_alias", f"{requirement_prefix}_PORT"),
+                                        "secure_alias": aliased_data.get(
+                                            "secure_alias", f"{requirement_prefix}_SECURE"
                                         ),
                                     }
                                 }
@@ -322,10 +322,10 @@ class DockerComposeInfrastructureGenerator:
             service_env_name = f"{provider_artifact_reference.project_name}-{provider_artifact_reference.artifact_name}-{provided_service.name}".upper().replace(
                 "-", "_"
             )
-            service_requirement_requirement = service_requirement.service_requirement
-            host_key = service_requirement_requirement.get("host-alias", f"{service_env_name}_HOST")
-            port_key = service_requirement_requirement.get("port-alias", f"{service_env_name}_PORT")
-            secure_key = service_requirement_requirement.get("secure-alias", f"{service_env_name}_SECURE")
+            service_instance = service_requirement.service_instance
+            host_key = service_instance.host_alias or f"{service_env_name}_HOST"
+            port_key = service_instance.port_alias or f"{service_env_name}_PORT"
+            secure_key = service_instance.secure_alias or f"{service_env_name}_SECURE"
 
             env.update(
                 {

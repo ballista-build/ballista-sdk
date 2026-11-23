@@ -29,7 +29,7 @@ class ProvidedResourceRequirementSchema(Schema, frozen=True):
 class ResourceInstance(BaseModel):
     """Instance of data for a ResourceRequirement."""
 
-    model_config = {"extra": "allow"}
+    pass
 
 
 class _BaseServiceResourceTransport(BaseModel):
@@ -231,6 +231,10 @@ class ResourceAccess(StrEnum):
     """Resource can be read from, written to, altered, and removed."""
 
 
+class ResourceRequirementInstance(ResourceInstance):
+    model_config = {"extra": "allow"}
+
+
 class ResourceRequirement(BaseOneOfModel):
     """Requirement for a Resource.
 
@@ -243,13 +247,14 @@ class ResourceRequirement(BaseOneOfModel):
     ```
     project:
         resource:
-            field-alias: ALIASED_FIELD
+            field: burger
+            field_alias: ALIASED_FIELD
     ```
     """
 
     model_config = {"extra": "allow"}
 
-    __pydantic_extra__: dict[str, str | dict[str, ResourceInstance]]
+    __pydantic_extra__: dict[str, str | dict[str, ResourceRequirementInstance]]
 
     @property
     def prefix(self) -> None:
@@ -274,15 +279,15 @@ class ResourceRequirement(BaseOneOfModel):
         raise Exception(self.__pydantic_extra__)
 
     @property
-    def resource_instance(self) -> ResourceInstance:
+    def resource_instance(self) -> ResourceRequirementInstance:
         if self.__pydantic_extra__:
             for resources in self.__pydantic_extra__.values():
                 if isinstance(resources, dict):
-                    for resource_requirement in resources.values():
-                        return resource_requirement
+                    for resource_instance in resources.values():
+                        return resource_instance
 
                     raise ValueError(self.__pydantic_extra__)
 
-                return ResourceInstance()
+                return ResourceRequirementInstance()
 
         raise Exception(self.__pydantic_extra__)
