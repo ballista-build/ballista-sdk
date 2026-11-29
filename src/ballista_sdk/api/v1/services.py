@@ -3,7 +3,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
-from .common import BaseNamedModel, BaseOneOfModel
+from .common import AliasField, BaseNamedModel, BaseOneOfModel
 
 
 class ServiceType(StrEnum):
@@ -40,11 +40,17 @@ class ProvidedService(BaseNamedModel):
 
 
 class VirtualProvidedService(BaseModel):
-    """A static IPv4 address for a ProvidedService, pretending to be executed in an Artifact."""
+    """A static IPv4 address for a ProvidedService, pretending to be executed in an Artifact. The address is expected to be an external address."""
 
     artifact: str
     ipv4_address: str
     service: ProvidedService
+
+
+class ServiceInstance(BaseModel):
+    host_alias: AliasField = None
+    port_alias: AliasField = None
+    secure_alias: AliasField = None
 
 
 class ServiceRequirement(BaseOneOfModel):
@@ -61,15 +67,15 @@ class ServiceRequirement(BaseOneOfModel):
     project:
         artifact:
             service:
-                host-alias: ALIASED_HOST
-                port-alias: ALIASED_PORT
-                secure-alias: ALIASED_SECURE
+                host_alias: ALIASED_HOST
+                port_alias: ALIASED_PORT
+                secure_alias: ALIASED_SECURE
     ```
     """
 
     model_config = {"extra": "allow"}
 
-    __pydantic_extra__: dict[str, dict[str, dict[str, dict[str, str]] | str]]
+    __pydantic_extra__: dict[str, dict[str, dict[str, ServiceInstance] | str]]
     """Project Name -> Artifact Name -> Service Name"""
 
     @property
@@ -100,7 +106,7 @@ class ServiceRequirement(BaseOneOfModel):
         raise ValueError(self.__pydantic_extra__)
 
     @property
-    def service_requirement(self) -> dict[str, str]:
+    def service_instance(self) -> ServiceInstance:
         if self.__pydantic_extra__:
             for artifacts in self.__pydantic_extra__.values():
                 for services in artifacts.values():
@@ -110,6 +116,6 @@ class ServiceRequirement(BaseOneOfModel):
 
                         raise ValueError(self.__pydantic_extra__)
 
-                    return {}
+                    return ServiceInstance()
 
         raise ValueError(self.__pydantic_extra__)

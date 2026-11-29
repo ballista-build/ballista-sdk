@@ -1,0 +1,73 @@
+api_version: "v1"
+artifacts:
+  - name: "resource"
+    execution:
+      provides:
+        resources:
+          - configs:
+              - name: "test-string"
+                description: "Test string config."
+                title: "Test String"
+                type: "string"
+            description: "Resource Description"
+            linked:
+              configs:
+                - "test-uint32"
+              secrets:
+                - "test-bool"
+              services:
+                - postgres:
+                    server: postgres
+            name: "resource"
+            prefix: "RESOURCE"
+            requirements:
+              properties:
+                name:
+                  type: string
+              required: ["name"]
+            secrets:
+              - name: "name"
+                description: "Name of resource"
+                title: "Name"
+                type: "string"
+            title: "Resource Provider Resource"
+            transport:
+              rest:
+                path: "/resources"
+                service: "rest"
+        services:
+          - name: "rest"
+            http: 8000
+      requires:
+        configs:
+          - name: "test-uint32"
+            description: "Test unsigned int and linked config."
+            title: "Test Number"
+            type: "uint32"
+        secrets:
+          - name: "test-bool"
+            description: "Test bool and linked secret."
+            title: "Test Bool"
+            type: "bool"
+        services:
+          - postgres:
+              server: postgres
+    type:
+      docker_image:
+        image: "hello-world:latest"
+  - name: "dependent"
+    execution:
+      requires:
+        resources:
+          - resource-provider:
+              resource:
+                name: "mine"
+                name_alias: DIFFERENT_NAME
+                host_alias: DIFFERENT_HOST
+                port_alias: DIFFERENT_PORT
+                secure_alias: DIFFERENT_SECURE
+    type:
+      docker_image:
+        image: "hello-world:latest"
+project: "resource-provider"
+version: "1"

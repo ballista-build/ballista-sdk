@@ -8,29 +8,6 @@ from .resources import ProvidedResource, ResourceRequirement
 from .services import ProvidedService, ServiceRequirement
 from .settings import Config, Secret
 
-
-#
-# Build
-#
-class BuildParameters(BaseModel):
-    """Parameters dictating how to build the Artifact."""
-
-    dockerfile: Annotated[
-        str | None,
-        Field(
-            description="Name of Dockerfile, relative to project root, to find the indicated `dockerfile_target`.",
-        ),
-    ] = None
-    dockerfile_context: Annotated[str | None, Field()] = None
-    dockerfile_target: Annotated[
-        str | None,
-        Field(
-            description="Name of stage inside Dockerfile that will contain the artifact. Required for building.",
-            title="Dockerfile Target",
-        ),
-    ] = None
-
-
 #
 # Execution
 #
@@ -64,6 +41,8 @@ class VolumeRequirement(BaseNamedModel):
 class ArtifactExecutionProvides(BaseModel):
     """Provides from Artifact execution."""
 
+    # TODO: Make ArtifactType another thing that is provided
+    # artifact_types: Annotated[ProvidedArtifactType | None, Field()] = None
     healthchecks: Annotated[
         ProvidedHealthchecks | None,
         Field(description="Healthchecks to monitor execution lifecycle."),
@@ -99,21 +78,32 @@ class ArtifactExecution(BaseModel):
 #
 # Artifact Types
 #
+class DockerImageBuildRequirements(BaseModel):
+    """Requirements for building a Docker Image Artifact."""
+
+    context: Annotated[str | None, Field()] = None
+    dockerfile: Annotated[
+        str | None,
+        Field(
+            description="Name of Dockerfile, relative to project root, to find the indicated `dockerfile_target`.",
+        ),
+    ] = None
+    target: Annotated[
+        str,
+        Field(
+            description="Name of target inside Dockerfile that will contain the artifact.",
+            title="Target",
+        ),
+    ]
 
 
 class ArtifactType(BaseNamedModel):
     pass
 
 
-# TODO: Update this to be dynamic like the resource requirements have done.
 class DockerImageArtifactTypeRequirement(BaseModel):
+    build: Annotated[DockerImageBuildRequirements | None, Field(description="")] = None
     image: Annotated[str | None, Field(description="Existing Docker image name and tag.")] = None
-
-
-class VirtualArtifactTypeRequirement(BaseModel):
-    """Some kind of Virtual/fake artifact that isn't a thing but gives an attachment point."""
-
-    pass
 
 
 class ArtifactTypeRequirement(BaseOneOfModel):
@@ -122,6 +112,5 @@ class ArtifactTypeRequirement(BaseOneOfModel):
 
 class Artifact(BaseNamedModel):
     annotations: Annotated[dict[str, str], Field(description="Annotations describing artifact.")] = {}
-    build: Annotated[BuildParameters | None, Field(description="Parameters for building artifact.")] = None
     execution: Annotated[ArtifactExecution | None, Field()] = None
     type: Annotated[ArtifactTypeRequirement, Field(description="Type of artifact.")]
