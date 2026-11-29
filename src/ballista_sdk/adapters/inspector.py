@@ -51,7 +51,6 @@ class BoltInspector:
             if not project_names or bolt.project in project_names
             for artifact in bolt.artifacts
             if (not artifact_names or artifact.name in artifact_names)
-            and (buildable is None or bool(artifact.build) == buildable)
             and (executable is None or bool(artifact.execution) == executable)
         ]
 

@@ -260,14 +260,17 @@ class KubernetesInfrastructureAdapter[E: Environment = Environment](Infrastructu
     ) -> str:
         """Get the name of the image to use in a PodSpec Container definition."""
 
-        if not artifact.type.docker_image:
+        docker_image = artifact.type.docker_image
+        if not docker_image:
             raise ValueError()
 
-        if not (image := artifact.type.docker_image.image):
+        image = docker_image.image
+        if not image:
+            # TODO: This needs to be a method
             # No specified image name, so generate one.
             image = f"{bolt.project}_{artifact.name}:{bolt.version}"
 
-        if environment_config.force_image_registry or artifact.build is not None:
+        if environment_config.force_image_registry or docker_image.build is not None:
             # Use configured registry
             registry = environment_config.image_registry
 

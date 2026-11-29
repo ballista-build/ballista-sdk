@@ -228,11 +228,22 @@ class DockerComposeInfrastructureGenerator:
     ) -> DockerComposeService:
         """Generate a docker compose Service definition for an ExecutableArtifact."""
 
+        docker_image = artifact.type.docker_image
+        if not docker_image:
+            raise ValueError()
+
         env_network_name = f"env-{environment.name}"
         artifact_ref_name = _get_artifact_ref_name(bolt, artifact)
         artifact_reference = ArtifactReference(bolt.project, artifact.name, bolt.version)
 
-        compose_service = DockerComposeService(container_name=artifact_ref_name, networks={})
+        compose_service = DockerComposeService(container_name=artifact_ref_name, image=docker_image.image, networks={})
+
+        # Building
+        if build := docker_image.build:
+            compose_service.build = {"context": build.context, "dockerfile": build.dockerfile, "target": build.target}
+
+            # TODO: Implement better development specs
+            compose_service.develop = {"watch": [{"action": "rebuild", "path": "."}]}
 
         # Virtual Provided Services
         extra_hosts = {vps.service.name: vps.ipv4_address for vps in bolt.provides.services}
@@ -393,17 +404,6 @@ class DockerComposeInfrastructureGenerator:
             # Docker Compose only supports a single healthcheck
             if probe := (healthchecks.ready or healthchecks.alive or healthchecks.started):
                 compose_service.healthcheck = _generate_healthcheck(probe, services_provided)
-
-        # Building
-        if build := artifact.build:
-            compose_service.build = {"dockerfile": build.dockerfile or "Dockerfile"}
-            if build.dockerfile_target:
-                compose_service.build["target"] = build.dockerfile_target
-
-            # TODO: Implement better development specs
-            compose_service.develop = {"watch": [{"action": "rebuild", "path": "."}]}
-        else:
-            compose_service.image = artifact.type.docker_image.image or artifact.name
 
         # Volumes
         for volume in artifact_execution.requires.volumes:

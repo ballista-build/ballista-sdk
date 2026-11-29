@@ -1,0 +1,47 @@
+api_version: "v1"
+artifacts:
+  - name: api
+    execution:
+      provides:
+        healthchecks:
+          alive:
+            http:
+              path: "/healthz"
+              service: "http"
+          ready:
+            http:
+              path: "/healthz"
+              service: "http"
+          started:
+            http:
+              path: "/healthz"
+              service: "http"
+        services:
+          - name: "http"
+            http: 80
+      requires:
+        configs:
+          - name: "option-a"
+            type: "string"
+        resources:
+          - postgres:
+              database:
+                name: "testdatabase"
+                name_alias: "ALIASED_DATABASE"
+                host_alias: "RENAMED_HOST"
+                port_alias: "OTHER_PORT"
+                secure_alias: "RETITLED_SECURE"
+        secrets:
+          - name: "secret-a"
+            type: "string"
+        volumes:
+          - name: "volume-a"
+            capacity: 0.01
+            path: "/var/volume-a"
+            persistent: True
+            title: "Volume A"
+    type:
+      docker_image:
+        image: "hello-world:latest"
+project: "simple"
+version: "1"
