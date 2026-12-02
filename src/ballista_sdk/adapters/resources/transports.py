@@ -57,14 +57,14 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
         return aiohttp.ClientSession(headers={"Authorization": "Bearer BALLISTA"})
 
     def _environment_request(self, environment: Environment) -> str:
-        return f"{self.api_url}{environment.tier}/{environment.name}/"
+        return f"{self.api_url}/{environment.tier}/{environment.name}/"
 
     def _artifact_request(
         self,
         environment: Environment,
         artifact: ArtifactReference,
     ) -> str:
-        return f"{self._environment_request(environment)}{artifact.project_name}/{artifact.artifact_name}/{artifact.version}/"
+        return f"{self._environment_request(environment)}{artifact.project_name}/{artifact.artifact_name}/{artifact.version}"
 
     def _artifact_resource_request(
         self,
@@ -135,7 +135,7 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
     ) -> tuple[ResourceStatus, ResourceAccess, str | None]:
         url, json = self._artifact_resource_request(environment, artifact, resource)
 
-        async with self._aiohttp_session.get(url=url, json=json) as aiohttp_response:
+        async with self._aiohttp_session.get(url=url, params=json) as aiohttp_response:
             response = ResourceStatusResponse.model_validate_json(await aiohttp_response.read())
 
         return response.status, response.access, response.detail

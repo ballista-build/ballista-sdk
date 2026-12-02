@@ -19,7 +19,12 @@ from .provider import (
     ResourceProviderStatus,
     ResourceStatus,
 )
-from .pydantic import ListResourcesResponseItem, ResourceProviderStatusResponse, ResourceStatusResponse
+from .pydantic import (
+    ListResourcesResponseItem,
+    ResourceProviderStatusResponse,
+    ResourceStatusResponse,
+    WriteResourceResponse,
+)
 
 
 def _get_environment(environment_tier: EnvironmentTier, environment_name: str) -> Environment:
@@ -110,21 +115,26 @@ def resource_provider_to_apirouter[R: ResourceInstance](
         return ResourceStatusResponse(status=status, access=access, detail=message)
 
     @resource_router.post("")
-    async def provision_resource(environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type):
+    async def provision_resource(
+        environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type
+    ) -> WriteResourceResponse:
         """Provisions a new resource."""
         try:
-            await resource_provider.provision_resource(environment, artifact, resource)
+            access, configs, secrets = await resource_provider.provision_resource(environment, artifact, resource)
+
+            return WriteResourceResponse(access=access, configs=configs, secrets=secrets)
 
         except ResourceAlreadyExists as e:
             raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_409_CONFLICT, detail=str(e))
 
-        except Exception as e:
-            pass
-
     @resource_router.put("")
-    async def update_resource(environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type):
+    async def update_resource(
+        environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type
+    ) -> WriteResourceResponse:
         try:
-            await resource_provider.update_resource(environment, artifact, resource)
+            access, configs, secrets = await resource_provider.update_resource(environment, artifact, resource)
+
+            return WriteResourceResponse(access=access, configs=configs, secrets=secrets)
 
         except ResourceNotFound[R] as e:
             raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))

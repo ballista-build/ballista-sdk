@@ -146,26 +146,23 @@ class DockerComposeInfrastructureGenerator:
 
                 provider_service_name = f"ballista-resource-{req.project_name}-{req.resource_name}"
                 compose_service.depends_on[provider_service_name] = {"condition": "service_healthy"}
+
+                options = {
+                    "artifact-project": bolt.project,
+                    "artifact-name": artifact.name,
+                    "artifact-version": bolt.version,
+                    "resource-project": req.project_name,
+                    "resource-name": req.resource_name,
+                    "resource-instance-json": req.resource_instance.model_dump_json(exclude_unset=True),
+                }
+
                 services[provider_service_name] = DockerComposeService(
                     depends_on={
                         f"{resource_provider_artifact_reference.project_name}-{resource_provider_artifact_reference.artifact_name}": {
                             "condition": "service_healthy"
                         }
                     },
-                    provider={
-                        "type": "ballista",
-                        "options": {
-                            # ArtifactReference info, unpacked
-                            "artifact-project": bolt.project,
-                            "artifact-name": artifact.name,
-                            "artifact-version": bolt.version,
-                            # Resource Provider info
-                            "resource-project": req.project_name,
-                            "resource-name": req.resource_name,
-                            # compose only allows strings, so we have to encode to JSON
-                            "requirement": req.resource_instance.model_dump_json(exclude_unset=True),
-                        },
-                    },
+                    provider={"type": "ballista", "options": options},
                 )
 
             for service in artifact_execution.provides.services:
@@ -227,7 +224,6 @@ class DockerComposeInfrastructureGenerator:
         service_providers: dict[ProvidedServiceReference, ResolvedProvidedService],
     ) -> DockerComposeService:
         """Generate a docker compose Service definition for an ExecutableArtifact."""
-
         docker_image = artifact.type.docker_image
         if not docker_image:
             raise ValueError()

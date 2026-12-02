@@ -34,9 +34,8 @@ from .environments import KubernetesEnvironmentConfig
 from .primitives import KubernetesMetadata, KubernetesMetadataLabels, KubernetesResource
 
 
-def generate_environment_labels(environment) -> KubernetesMetadataLabels:
+def generate_environment_labels(environment: Environment) -> KubernetesMetadataLabels:
     """Generate metadata labels for a specific Environment."""
-
     return {
         primitives.METADATA_LABEL_APP_MANAGED_BY: primitives.METADATA_MANAGED_BY,
         primitives.METADATA_LABEL_ENVIRONMENT: environment.name,
@@ -48,7 +47,6 @@ def generate_artifact_metadata_labels(
     environment: Environment, bolt: Bolt, artifact: Artifact
 ) -> KubernetesMetadataLabels:
     """Generate metadata labels for an Artifact in a specific Environment."""
-
     return generate_environment_labels(environment) | {
         primitives.METADATA_LABEL_APP_PART_OF: bolt.project,
         primitives.METADATA_LABEL_APP_NAME: artifact.name,
@@ -59,7 +57,6 @@ def generate_versioned_artifact_metadata_labels(
     environment: Environment, bolt: Bolt, artifact: Artifact
 ) -> KubernetesMetadataLabels:
     """Generate metadata labels for an Artifact and version in a specific Environment."""
-
     return generate_artifact_metadata_labels(environment, bolt, artifact) | {
         primitives.METADATA_LABEL_APP_INSTANCE: f"{artifact.name}-{bolt.version}",
         primitives.METADATA_LABEL_APP_VERSION: bolt.version,
@@ -70,7 +67,6 @@ def generate_artifact_selector_labels(
     environment: Environment, bolt: Bolt, artifact: Artifact
 ) -> KubernetesMetadataLabels:
     """Generate labels for selecting an Artifact in a specific Environment."""
-
     return {
         # Environment configuration may not guarantee namespace separation, so its name is included.
         primitives.METADATA_LABEL_ENVIRONMENT: environment.name,
@@ -83,14 +79,12 @@ def generate_bolt_kubernetes_namespace(
     environment: Environment, environment_config: KubernetesEnvironmentConfig, bolt: Bolt
 ) -> str:
     """Generate the Kubernetes name for a Bolt's namespace when running in a specific Environment."""
-
     if environment_config.project_namespaces:
         # Projects are configured for their own unique namespace.
-
         return f"{bolt.project}-{environment.name}"
+
     else:
         # All projects are in the same Environment namespace.
-
         return environment.name
 
 
@@ -102,7 +96,6 @@ def generate_artifact_kubernetes_name(
     name: str | None = None,
 ) -> str:
     """Generate the Kubernetes name used for an Artifact or Artifact-specific item when running in a specific Environment."""
-
     if environment_config.project_namespaces:
         return artifact.name + (f"-{name}" if name else "")
     else:
@@ -125,7 +118,6 @@ def generate_artifact_metadata(
     name: str | None = None,
 ) -> KubernetesMetadata:
     """Generates the Kubernetes metadata for an Artifact in a specific Environment."""
-
     return {
         "labels": generate_versioned_artifact_metadata_labels(environment, bolt, artifact),
         "name": generate_artifact_kubernetes_name(environment, environment_config, bolt, artifact, name),
@@ -177,7 +169,6 @@ class KubernetesInfrastructureAdapter[E: Environment = Environment](Infrastructu
 
     def add_artifact_setting(self, container: dict, artifact_reference: ArtifactReference, setting: Setting):
         """Add an Artifact-specific setting into a PodSpec container."""
-
         self._add_setting_reference(
             container, generate_artifact_settings_refname(artifact_reference), setting.sensitive, setting.sensitive
         )
@@ -192,7 +183,6 @@ class KubernetesInfrastructureAdapter[E: Environment = Environment](Infrastructu
         service_providers: dict[ProvidedServiceReference, ResolvedProvidedService],
     ) -> tuple[list[KubernetesResource], dict[str, list[KubernetesResource]]]:
         """Generate Kubernetes resource definitions shared across multiple artifacts and the individual artifacts."""
-
         # Bolt resources
         k8s_resources: list[KubernetesResource] = []
 
@@ -232,7 +222,6 @@ class KubernetesInfrastructureAdapter[E: Environment = Environment](Infrastructu
         service_providers: dict[ProvidedServiceReference, ResolvedProvidedService],
     ) -> list[KubernetesResource]:
         """Generate Kubernetes Resources for a specific ExecutableArtifact."""
-
         k8s_resources: list[KubernetesResource] = []
 
         for generator in self._generators:
@@ -252,14 +241,9 @@ class KubernetesInfrastructureAdapter[E: Environment = Environment](Infrastructu
         return k8s_resources
 
     def _get_docker_image_name(
-        self,
-        environment: E,
-        environment_config: KubernetesEnvironmentConfig,
-        bolt: Bolt,
-        artifact: Artifact,
+        self, environment_config: KubernetesEnvironmentConfig, bolt: Bolt, artifact: Artifact
     ) -> str:
         """Get the name of the image to use in a PodSpec Container definition."""
-
         docker_image = artifact.type.docker_image
         if not docker_image:
             raise ValueError()
@@ -393,7 +377,7 @@ def _generate_deployment(
     # Start PodSpec
     container: dict[str, Any] = {
         "name": artifact.name,
-        "image": adapter._get_docker_image_name(environment, environment_config, bolt, artifact),
+        "image": adapter._get_docker_image_name(environment_config, bolt, artifact),
     }
     pod_spec = {"containers": [container]}
 

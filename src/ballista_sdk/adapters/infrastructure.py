@@ -214,6 +214,8 @@ async def transport_resource_provider(
     adapter: InfrastructureAdapter,
     environment: Environment,
     resolved_provided_resource: ResolvedProvidedResource,
+    *,
+    externalized: bool = False,
 ) -> ResourceProviderTransport:
     """Create a Transport to communicate with a Resource Provider."""
     provided_resource = resolved_provided_resource.provided_resource
@@ -226,7 +228,9 @@ async def transport_resource_provider(
         service_reference = ProvidedServiceReference(
             artifact_reference.project_name, artifact_reference.artifact_name, rest_transport.service
         )
-        resolved_provided_service = await adapter.resolve_provided_service_reference(environment, service_reference)
+        resolved_provided_service = await adapter.resolve_provided_service_reference(
+            environment, service_reference, externalized=externalized
+        )
         provided_service = resolved_provided_service.provided_service
         protocol = "https" if provided_service.secure else "http"
 
