@@ -62,11 +62,41 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
     def secrets_adapter(self) -> DockerComposeSettingsAdapter:
         return self._settings_adapter
 
-    def _call_compose(self, docker_compose_project: DockerComposeProject, commands: list[str]):
-        """Call docker compose."""
+    async def _generate_and_call_compose(self, environment: Environment, bolt: Bolt, commands: list[str]):
+        """Generate a docker compose file and call a command against it."""
+        resource_providers, service_providers = await resolve_artifact_requirements(self, environment, bolt)
+
+        execution_parameters = await self.get_execution_parameters(environment, bolt)
+
+        projects_added = set()
+        # Add the primary Bolt to execute.
+        compose_project = self.generate_docker_compose_project_from_bolt(
+            environment=environment,
+            bolt=bolt,
+            execution_parameters=execution_parameters,
+            resource_providers=resource_providers,
+            service_providers=service_providers,
+        )
+        projects_added.add(bolt.project)
+
+        # Sift through the internal bolts and add projects needed to fulfill requirements.
+        platform_bolts = self._bolts
+        needed_projects = BoltInspector.list_required_projects([bolt] + platform_bolts)
+        for platform_bolt in platform_bolts:
+            if platform_bolt.project in needed_projects and platform_bolt.project not in projects_added:
+                self.add_bolt_to_compose_project(
+                    compose_project,
+                    environment,
+                    platform_bolt,
+                    execution_parameters,
+                    resource_providers,
+                    service_providers,
+                )
+                projects_added.add(platform_bolt.project)
+
         # Create a temporary file filled with docker compose YAML and use that to call docker compose commands
         with tempfile.NamedTemporaryFile() as f:
-            docker_compose_dict = docker_compose_project.model_dump(exclude_none=True, exclude_unset=True)
+            docker_compose_dict = compose_project.model_dump(exclude_none=True, exclude_unset=True)
             # print(yaml.dump(docker_compose_dict, indent=2))
             yaml.dump(docker_compose_dict, stream=f, encoding="utf-8", indent=2)
 
@@ -75,37 +105,11 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
             subprocess.run(args)
 
     async def deploy(self, environment: Environment, bolt: Bolt, *, wait: bool = False):
-        resource_providers, service_providers = await resolve_artifact_requirements(self, environment, bolt)
-
-        execution_parameters = await self.get_execution_parameters(environment, bolt)
-
-        # This generated Docker Compose Project will have depends_on entries for resources
-        deploy_project = self.generate_docker_compose_project_from_bolt(
-            environment=environment,
-            bolt=bolt,
-            execution_parameters=execution_parameters,
-            resource_providers=resource_providers,
-            service_providers=service_providers,
-        )
-
-        deploy_dict = deploy_project.model_dump()
-
-        # Just go ahead and brute force start all our "platform" bolts.
-        for platform_bolt in self._bolts:
-            platform_project = self.generate_docker_compose_project_from_bolt(
-                environment=environment,
-                bolt=platform_bolt,
-                execution_parameters=execution_parameters,
-                resource_providers=resource_providers,
-                service_providers=service_providers,
-            )
-            raise Exception(deploy_dict | platform_project.model_dump())
-
         commands = ["up", "--detach", "--remove-orphans"]
         if wait:
             commands.append("--wait")
 
-        self._call_compose(deploy_project, commands)
+        await self._generate_and_call_compose(environment, bolt, commands)
 
     async def get_execution_parameters(self, environment: Environment, bolt: Bolt) -> ExecutionParameters:
         return self.execution_parameters
@@ -114,30 +118,10 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
         return Environment(name=name, tier=EnvironmentTier.DEVELOPMENT, title=title)
 
     async def interact(self, environment: Environment, bolt: Bolt):
-        resource_providers, service_providers = await resolve_artifact_requirements(self, environment, bolt)
-
-        execution_parameters = await self.get_execution_parameters(environment, bolt)
-
-        # This generated Docker Compose Project will have depends_on entries for resources
-        deploy_project = self.generate_docker_compose_project_from_bolt(
-            environment=environment,
-            bolt=bolt,
-            execution_parameters=execution_parameters,
-            resource_providers=resource_providers,
-            service_providers=service_providers,
-        )
-
-        # Just go ahead and brute force start all our "platform" bolts.
-        platform_bolts = self._bolts  # self._bolts
-        for platform_bolt in platform_bolts:
-            self.add_bolt_to_compose_project(
-                deploy_project, environment, platform_bolt, execution_parameters, resource_providers, service_providers
-            )
-
         commands = ["up", "--build", "--remove-orphans"]
         # commands = ["events"]
 
-        self._call_compose(deploy_project, commands)
+        await self._generate_and_call_compose(environment, bolt, commands)
 
     def _destroy_resources(self, artifact: ArtifactReference, environment: Environment):
         pass
@@ -325,24 +309,4 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
         )
 
     async def remove(self, environment: Environment, bolt: Bolt, *, wait: bool = False):
-        resource_providers, service_providers = await resolve_artifact_requirements(self, environment, bolt)
-
-        execution_parameters = await self.get_execution_parameters(environment, bolt)
-
-        # This generated Docker Compose Project will have depends_on entries for resources
-        deploy_project = self.generate_docker_compose_project_from_bolt(
-            environment=environment,
-            bolt=bolt,
-            execution_parameters=execution_parameters,
-            resource_providers=resource_providers,
-            service_providers=service_providers,
-        )
-
-        # Just go ahead and brute force start all our "platform" bolts.
-        platform_bolts = self._bolts
-        for platform_bolt in platform_bolts:
-            self.add_bolt_to_compose_project(
-                deploy_project, environment, platform_bolt, execution_parameters, resource_providers, service_providers
-            )
-
-        self._call_compose(deploy_project, ["down"])
+        await self._generate_and_call_compose(environment, bolt, ["down"])

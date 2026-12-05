@@ -55,6 +55,23 @@ class BoltInspector:
         ]
 
     @staticmethod
+    def list_required_projects(bolts: Iterable[Bolt]) -> set[str]:
+        """List names of projects all resource and service requirements need."""
+        names = set()
+        for bolt in bolts:
+            for artifact in bolt.artifacts:
+                if not artifact.execution:
+                    continue
+
+                for resource in artifact.execution.requires.resources:
+                    names.add(resource.project_name)
+
+                for service in artifact.execution.requires.services:
+                    names.add(service.project_name)
+
+        return names
+
+    @staticmethod
     def list_bolts(bolts: Iterable[Bolt], *, project_names: Collection[str] | None = None) -> list[BoltReference]:
         """List BoltReferences in the specified Bolts."""
         return [
