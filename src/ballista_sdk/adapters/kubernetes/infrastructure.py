@@ -169,7 +169,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
         if project_names:
             project_label_selector = ",".join(
-                [environment_label_selector, f"{primitives.METADATA_LABEL_APP_PART_OF} IN ({','.join(project_names)})"]
+                [environment_label_selector, f"{primitives.METADATA_LABEL_APP_PART_OF} in ({','.join(project_names)})"]
             )
         else:
             project_label_selector = f"{environment_label_selector},{primitives.METADATA_LABEL_APP_PART_OF}"
@@ -178,7 +178,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
         if artifact_names:
             artifact_label_selector = (
-                f"{project_label_selector},{primitives.METADATA_LABEL_APP_NAME} IN ({','.join(artifact_names)})"
+                f"{project_label_selector},{primitives.METADATA_LABEL_APP_NAME} in ({','.join(artifact_names)})"
             )
         else:
             artifact_label_selector = f"{project_label_selector},{primitives.METADATA_LABEL_APP_NAME}"

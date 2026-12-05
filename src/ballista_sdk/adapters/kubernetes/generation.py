@@ -420,9 +420,9 @@ def _generate_deployment(
                         service_requirement.project_name: {
                             service_requirement.artifact_name: {
                                 service_requirement.service_name: {
-                                    "host-alias": aliased_data.get("host-alias", f"{requirement_prefix}_HOST"),
-                                    "port-alias": aliased_data.get("port-alias", f"{requirement_prefix}_PORT"),
-                                    "secure-alias": aliased_data.get("secure-alias", f"{requirement_prefix}_SECURE"),
+                                    "host_alias": aliased_data.get("host_alias", f"{requirement_prefix}_HOST"),
+                                    "port_alias": aliased_data.get("port_alias", f"{requirement_prefix}_PORT"),
+                                    "secure_alias": aliased_data.get("secure_alias", f"{requirement_prefix}_SECURE"),
                                 }
                             }
                         }
