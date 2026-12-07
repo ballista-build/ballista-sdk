@@ -236,7 +236,11 @@ class DockerComposeInfrastructureGenerator:
 
         # Building
         if build := docker_image.build:
-            compose_service.build = {"context": build.context, "dockerfile": build.dockerfile, "target": build.target}
+            compose_service.build = {"target": build.target}
+            if build.context:
+                compose_service.build["context"] = build.context
+            if build.dockerfile:
+                compose_service.build["dockerfile"] = build.dockerfile
 
             # TODO: Implement better development specs
             compose_service.develop = {"watch": [{"action": "rebuild", "path": "."}]}

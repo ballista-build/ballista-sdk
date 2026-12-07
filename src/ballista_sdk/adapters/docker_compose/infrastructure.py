@@ -81,9 +81,12 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
 
         # Sift through the internal bolts and add projects needed to fulfill requirements.
         platform_bolts = self._bolts
-        needed_projects = BoltInspector.list_required_projects([bolt] + platform_bolts)
+        needed_projects = BoltInspector.collect_required_projects([bolt] + platform_bolts)
         for platform_bolt in platform_bolts:
-            if platform_bolt.project in needed_projects and platform_bolt.project not in projects_added:
+            if (
+                ProjectReference(platform_bolt.project) in needed_projects
+                and platform_bolt.project not in projects_added
+            ):
                 self.add_bolt_to_compose_project(
                     compose_project,
                     environment,

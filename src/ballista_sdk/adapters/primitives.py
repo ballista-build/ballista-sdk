@@ -74,6 +74,7 @@ class BoundSetting(NamedTuple):
     artifact: ArtifactReference
     setting: Setting
     """Artifact setting."""
+    alias: str | None = None
 
     provided_resource: ProvidedResourceReference | None = None
     """Resource setting originated from."""

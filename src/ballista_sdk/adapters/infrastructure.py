@@ -178,6 +178,7 @@ async def get_resource_settings_to_write(
     provided_resource = resolved_provided_resource.provided_resource
     provided_resource_reference = resolved_provided_resource.provided_resource_reference
     resource = resource_requirement.resource_instance
+    aliased_data = resource.__pydantic_extra__ or {}
 
     resource_status, _, _ = await transport.get_resource_status(environment, artifact, resource)
 
@@ -199,7 +200,13 @@ async def get_resource_settings_to_write(
 
     return [
         (
-            BoundSetting(artifact, setting, provided_resource_reference, resource),
+            BoundSetting(
+                artifact,
+                setting,
+                aliased_data.get(f"{setting.name}_alias"),
+                provided_resource_reference,
+                resource,
+            ),
             values[setting.name],
         )
         for settings, values in [

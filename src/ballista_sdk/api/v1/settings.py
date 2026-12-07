@@ -30,8 +30,8 @@ class SettingDataType(StrEnum):
     """Unsigned 64-bit integer."""
 
 
-type SettingValue = bool | bytes | float | str
-"""Supported setting value types."""
+type SettingValue = bool | float | str | bytes
+"""Supported setting value types. Defined in this order so Pydantic parses JSON conveniently."""
 
 
 class BaseSetting(BaseNamedModel, ABC):

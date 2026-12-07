@@ -56,7 +56,8 @@ class DockerComposeSettingsAdapter(SettingsAdapter):
         if obj is None:
             raise ValueError()
 
-        obj.pop(_envize(bound_setting.setting.name), None)
+        setting_key = bound_setting.alias or bound_setting.setting.name
+        obj.pop(_envize(setting_key), None)
         self._pending_writes[filename] = obj
 
     def exists(self, environment: Environment, bound_setting: BoundSetting) -> bool:
@@ -66,7 +67,8 @@ class DockerComposeSettingsAdapter(SettingsAdapter):
         if obj is None:
             return False
 
-        return _envize(bound_setting.setting.name) in obj
+        setting_key = bound_setting.alias or bound_setting.setting.name
+        return _envize(setting_key) in obj
 
     def _read_object(self, filename: str) -> dict[str, str] | None:
         if os.path.exists(filename):
@@ -74,7 +76,7 @@ class DockerComposeSettingsAdapter(SettingsAdapter):
 
         return None
 
-    def _read_cached_object(self, filename) -> dict[str, str] | None:
+    def _read_cached_object(self, filename: str) -> dict[str, str] | None:
         if loaded_object := self._loaded.get(filename):
             return loaded_object
 
@@ -84,7 +86,8 @@ class DockerComposeSettingsAdapter(SettingsAdapter):
         filename = self._get_bound_setting_env_filename(environment, bound_setting)
 
         obj = self._read_cached_object(filename)
-        if obj is None or (value := obj[_envize(bound_setting.setting.name)]) is None:
+        setting_key = bound_setting.alias or bound_setting.setting.name
+        if obj is None or (value := obj[_envize(setting_key)]) is None:
             raise ValueError()
 
         match bound_setting.setting.type:
@@ -116,8 +119,11 @@ class DockerComposeSettingsAdapter(SettingsAdapter):
 
         if bound_setting.setting.type == SettingDataType.BYTES:
             encoded_value = base64.b64encode(cast(bytes, value)).decode()
+
         else:
             encoded_value = str(value)
-        obj[_envize(bound_setting.setting.name)] = encoded_value
+
+        setting_key = bound_setting.alias or bound_setting.setting.name
+        obj[_envize(setting_key)] = encoded_value
 
         self._pending_writes[filename] = obj

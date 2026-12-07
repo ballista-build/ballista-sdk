@@ -111,7 +111,7 @@ class BaseKubernetesAPISettingsAdapter[SettingKind](
         if obj is None:
             raise ValueError()
 
-        self._delete_object_value(obj, bound_setting.setting)
+        self._delete_object_value(obj, bound_setting)
         self._pending_writes[(environment, namespace, ref_name)] = obj
 
     def exists(self, environment: KubernetesAPIEnvironment, bound_setting: BoundSetting) -> bool:
@@ -124,7 +124,7 @@ class BaseKubernetesAPISettingsAdapter[SettingKind](
             return False
 
         try:
-            self._get_object_value(obj, bound_setting.setting)
+            self._get_object_value(obj, bound_setting)
             return True
         except Exception:
             return False
@@ -152,7 +152,7 @@ class BaseKubernetesAPISettingsAdapter[SettingKind](
         if obj is None:
             raise ValueError()
 
-        return self._get_object_value(obj, bound_setting.setting)
+        return self._get_object_value(obj, bound_setting)
 
     @abstractmethod
     def _create_object(
@@ -163,13 +163,13 @@ class BaseKubernetesAPISettingsAdapter[SettingKind](
     ) -> SettingKind: ...
 
     @abstractmethod
-    def _get_object_value(self, obj: SettingKind, setting: Setting) -> SettingValue: ...
+    def _get_object_value(self, obj: SettingKind, bound_setting: BoundSetting) -> SettingValue: ...
 
     @abstractmethod
-    def _set_object_value(self, obj: SettingKind, setting: Setting, value: SettingValue): ...
+    def _set_object_value(self, obj: SettingKind, bound_setting: BoundSetting, value: SettingValue): ...
 
     @abstractmethod
-    def _delete_object_value(self, obj: SettingKind, setting: Setting): ...
+    def _delete_object_value(self, obj: SettingKind, bound_setting: BoundSetting): ...
 
     def _write_object(self, environment: KubernetesAPIEnvironment, namespace: str, ref_name: str, obj: SettingKind):
         cache_key = (environment, namespace, ref_name)
@@ -192,7 +192,7 @@ class BaseKubernetesAPISettingsAdapter[SettingKind](
             or self._create_object(environment, environment_config, bound_setting)
         )
 
-        self._set_object_value(obj, bound_setting.setting, value)
+        self._set_object_value(obj, bound_setting, value)
         self._pending_writes[(environment, namespace, ref_name)] = obj
 
 
@@ -243,11 +243,11 @@ class KubernetesAPIConfigsAdapter(BaseKubernetesAPISettingsAdapter[client.V1Conf
 
         self._loaded.pop((environment, namespace, ref_name), None)
 
-    def _get_object_value(self, obj: client.V1ConfigMap, setting: Setting) -> SettingValue:
-        source = obj.binary_data if setting.type == SettingDataType.BYTES else obj.data
+    def _get_object_value(self, obj: client.V1ConfigMap, bound_setting: BoundSetting) -> SettingValue:
+        source = obj.binary_data if bound_setting.setting.type == SettingDataType.BYTES else obj.data
 
-        if source and (value := source.get(setting.name)):
-            match setting.type:
+        if source and (value := source.get(bound_setting.setting.name)):
+            match bound_setting.setting.type:
                 case SettingDataType.BOOL:
                     return value.lower() == "true"
                 case SettingDataType.BYTES:
@@ -261,28 +261,33 @@ class KubernetesAPIConfigsAdapter(BaseKubernetesAPISettingsAdapter[client.V1Conf
 
         raise ValueError()
 
-    def _set_object_value(self, obj: client.V1ConfigMap, setting: Setting, value: SettingValue):
-        if setting.type == SettingDataType.BYTES:
+    def _set_object_value(self, obj: client.V1ConfigMap, bound_setting: BoundSetting, value: SettingValue):
+        setting_key = bound_setting.alias or bound_setting.setting.name
+
+        if bound_setting.setting.type == SettingDataType.BYTES:
             # Bytes go into binary_data as a base64 encoded string.
             encoded_value = base64.b64encode(cast(bytes, value)).decode()
 
             obj.binary_data = obj.binary_data or {}
-            obj.binary_data[setting.name] = encoded_value
+            obj.binary_data[setting_key] = encoded_value
+
         else:
             encoded_value = str(value)
 
             obj.data = obj.data or {}
-            obj.data[setting.name] = encoded_value
+            obj.data[setting_key] = encoded_value
 
-    def _delete_object_value(self, obj: client.V1ConfigMap, setting: Setting):
-        if setting.type == SettingDataType.BYTES:
-            if obj.binary_data and setting.name in obj.binary_data:
-                obj.binary_data.pop(setting.name)
+    def _delete_object_value(self, obj: client.V1ConfigMap, bound_setting: BoundSetting):
+        setting_key = bound_setting.alias or bound_setting.setting.name
+
+        if bound_setting.setting.type == SettingDataType.BYTES:
+            if obj.binary_data and setting_key in obj.binary_data:
+                obj.binary_data.pop(setting_key)
                 return
 
         else:
-            if obj.data and setting.name in obj.data:
-                obj.data.pop(setting.name)
+            if obj.data and setting_key in obj.data:
+                obj.data.pop(setting_key)
                 return
 
         raise ValueError()
@@ -333,15 +338,17 @@ class KubernetesAPISecretsAdapter(BaseKubernetesAPISettingsAdapter[client.V1Secr
 
         self._loaded.pop((environment, namespace, ref_name), None)
 
-    def _get_object_value(self, obj: client.V1Secret, setting: Setting) -> SettingValue:
-        if obj.data and (value := obj.data.get(setting.name)):
+    def _get_object_value(self, obj: client.V1Secret, bound_setting: BoundSetting) -> SettingValue:
+        setting_key = bound_setting.alias or bound_setting.setting.name
+
+        if obj.data and (value := obj.data.get(setting_key)):
             bytes_value = base64.b64decode(value)
 
-            if setting.type == SettingDataType.BYTES:
+            if bound_setting.setting.type == SettingDataType.BYTES:
                 return bytes_value
 
             decoded_string = bytes_value.decode()
-            match setting.type:
+            match bound_setting.setting.type:
                 case SettingDataType.BOOL:
                     return decoded_string.lower() == "true"
                 case SettingDataType.DOUBLE | SettingDataType.FLOAT:
@@ -353,15 +360,17 @@ class KubernetesAPISecretsAdapter(BaseKubernetesAPISettingsAdapter[client.V1Secr
 
         raise ValueError()
 
-    def _set_object_value(self, obj: client.V1Secret, setting: Setting, value: SettingValue):
-        bytes_value = cast(bytes, value) if setting.type == SettingDataType.BYTES else str(value).encode()
+    def _set_object_value(self, obj: client.V1Secret, bound_setting: BoundSetting, value: SettingValue):
+        bytes_value = cast(bytes, value) if bound_setting.setting.type == SettingDataType.BYTES else str(value).encode()
 
+        setting_key = bound_setting.alias or bound_setting.setting.name
         obj.data = obj.data or {}
-        obj.data[setting.name] = base64.b64encode(bytes_value).decode()
+        obj.data[setting_key] = base64.b64encode(bytes_value).decode()
 
-    def _delete_object_value(self, obj: client.V1Secret, setting: Setting):
-        if obj.data and setting.name in obj.data:
-            del obj.data[setting.name]
+    def _delete_object_value(self, obj: client.V1Secret, bound_setting: BoundSetting):
+        setting_key = bound_setting.alias or bound_setting.setting.name
+        if obj.data and setting_key in obj.data:
+            del obj.data[setting_key]
 
         else:
             raise ValueError()

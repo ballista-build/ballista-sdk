@@ -32,6 +32,23 @@ class BoltInspector:
     """Lists and resolves against Bolts."""
 
     @staticmethod
+    def collect_required_projects(bolts: Iterable[Bolt]) -> set[ProjectReference]:
+        """Collect ProjectReferences of all required resources and services."""
+        projects: set[ProjectReference] = set()
+        for bolt in bolts:
+            for artifact in bolt.artifacts:
+                if not artifact.execution:
+                    continue
+
+                for resource in artifact.execution.requires.resources:
+                    projects.add(ProjectReference(resource.project_name))
+
+                for service in artifact.execution.requires.services:
+                    projects.add(ProjectReference(service.project_name))
+
+        return projects
+
+    @staticmethod
     def list_artifacts(
         bolts: Iterable[Bolt],
         *,
@@ -53,23 +70,6 @@ class BoltInspector:
             if (not artifact_names or artifact.name in artifact_names)
             and (executable is None or bool(artifact.execution) == executable)
         ]
-
-    @staticmethod
-    def list_required_projects(bolts: Iterable[Bolt]) -> set[str]:
-        """List names of projects all resource and service requirements need."""
-        names = set()
-        for bolt in bolts:
-            for artifact in bolt.artifacts:
-                if not artifact.execution:
-                    continue
-
-                for resource in artifact.execution.requires.resources:
-                    names.add(resource.project_name)
-
-                for service in artifact.execution.requires.services:
-                    names.add(service.project_name)
-
-        return names
 
     @staticmethod
     def list_bolts(bolts: Iterable[Bolt], *, project_names: Collection[str] | None = None) -> list[BoltReference]:
