@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, ClassVar, Protocol, Sequence
+from typing import Any, ClassVar, Protocol, Self, Sequence
 
 from ballista_sdk.adapters.infrastructure import InfrastructureAdapter
 from ballista_sdk.adapters.primitives import (
@@ -34,9 +34,8 @@ from .environments import KubernetesEnvironmentConfig
 from .primitives import KubernetesMetadata, KubernetesMetadataLabels, KubernetesResource
 
 
-def generate_environment_labels(environment) -> KubernetesMetadataLabels:
+def generate_environment_labels(environment: Environment) -> KubernetesMetadataLabels:
     """Generate metadata labels for a specific Environment."""
-
     return {
         primitives.METADATA_LABEL_APP_MANAGED_BY: primitives.METADATA_MANAGED_BY,
         primitives.METADATA_LABEL_ENVIRONMENT: environment.name,
@@ -48,7 +47,6 @@ def generate_artifact_metadata_labels(
     environment: Environment, bolt: Bolt, artifact: Artifact
 ) -> KubernetesMetadataLabels:
     """Generate metadata labels for an Artifact in a specific Environment."""
-
     return generate_environment_labels(environment) | {
         primitives.METADATA_LABEL_APP_PART_OF: bolt.project,
         primitives.METADATA_LABEL_APP_NAME: artifact.name,
@@ -59,7 +57,6 @@ def generate_versioned_artifact_metadata_labels(
     environment: Environment, bolt: Bolt, artifact: Artifact
 ) -> KubernetesMetadataLabels:
     """Generate metadata labels for an Artifact and version in a specific Environment."""
-
     return generate_artifact_metadata_labels(environment, bolt, artifact) | {
         primitives.METADATA_LABEL_APP_INSTANCE: f"{artifact.name}-{bolt.version}",
         primitives.METADATA_LABEL_APP_VERSION: bolt.version,
@@ -70,7 +67,6 @@ def generate_artifact_selector_labels(
     environment: Environment, bolt: Bolt, artifact: Artifact
 ) -> KubernetesMetadataLabels:
     """Generate labels for selecting an Artifact in a specific Environment."""
-
     return {
         # Environment configuration may not guarantee namespace separation, so its name is included.
         primitives.METADATA_LABEL_ENVIRONMENT: environment.name,
@@ -83,14 +79,12 @@ def generate_bolt_kubernetes_namespace(
     environment: Environment, environment_config: KubernetesEnvironmentConfig, bolt: Bolt
 ) -> str:
     """Generate the Kubernetes name for a Bolt's namespace when running in a specific Environment."""
-
     if environment_config.project_namespaces:
         # Projects are configured for their own unique namespace.
-
         return f"{bolt.project}-{environment.name}"
+
     else:
         # All projects are in the same Environment namespace.
-
         return environment.name
 
 
@@ -102,7 +96,6 @@ def generate_artifact_kubernetes_name(
     name: str | None = None,
 ) -> str:
     """Generate the Kubernetes name used for an Artifact or Artifact-specific item when running in a specific Environment."""
-
     if environment_config.project_namespaces:
         return artifact.name + (f"-{name}" if name else "")
     else:
@@ -125,7 +118,6 @@ def generate_artifact_metadata(
     name: str | None = None,
 ) -> KubernetesMetadata:
     """Generates the Kubernetes metadata for an Artifact in a specific Environment."""
-
     return {
         "labels": generate_versioned_artifact_metadata_labels(environment, bolt, artifact),
         "name": generate_artifact_kubernetes_name(environment, environment_config, bolt, artifact, name),
@@ -153,13 +145,13 @@ class KubernetesResourcesGenerator(Protocol):
 
 # TODO: Break out into a "Default" adapter?
 @dataclass
-class KubernetesInfrastructureAdapter[AdapterEnvironment: Environment](InfrastructureAdapter[AdapterEnvironment]):
+class KubernetesInfrastructureAdapter[E: Environment = Environment](InfrastructureAdapter[E]):
     """Infrastructure Adapter for Kubernetes."""
 
     _generators: ClassVar[list[KubernetesResourcesGenerator]] = []
 
     @classmethod
-    def add_generator(cls: type[KubernetesInfrastructureAdapter], method: KubernetesResourcesGenerator):
+    def add_generator(cls: type[Self], method: KubernetesResourcesGenerator):
         """Add KubernetesResourceGenerator to be included when generating."""
         cls._generators.append(method)
         return method
@@ -177,14 +169,13 @@ class KubernetesInfrastructureAdapter[AdapterEnvironment: Environment](Infrastru
 
     def add_artifact_setting(self, container: dict, artifact_reference: ArtifactReference, setting: Setting):
         """Add an Artifact-specific setting into a PodSpec container."""
-
         self._add_setting_reference(
             container, generate_artifact_settings_refname(artifact_reference), setting.sensitive, setting.sensitive
         )
 
     def generate_bolt_resources(
         self,
-        environment: AdapterEnvironment,
+        environment: E,
         environment_config: KubernetesEnvironmentConfig,
         bolt: Bolt,
         execution_parameters: ExecutionParameters,
@@ -192,7 +183,6 @@ class KubernetesInfrastructureAdapter[AdapterEnvironment: Environment](Infrastru
         service_providers: dict[ProvidedServiceReference, ResolvedProvidedService],
     ) -> tuple[list[KubernetesResource], dict[str, list[KubernetesResource]]]:
         """Generate Kubernetes resource definitions shared across multiple artifacts and the individual artifacts."""
-
         # Bolt resources
         k8s_resources: list[KubernetesResource] = []
 
@@ -204,7 +194,7 @@ class KubernetesInfrastructureAdapter[AdapterEnvironment: Environment](Infrastru
                 execution_parameters=execution_parameters,
                 artifact=artifact,
                 artifact_execution=artifact.execution,
-                artifact_execution_parameters=execution_parameters.params_for_artifact(
+                artifact_execution_parameters=execution_parameters.artifact_params(
                     environment=environment, bolt=bolt, artifact=artifact
                 ),
                 resource_providers=resource_providers,
@@ -221,7 +211,7 @@ class KubernetesInfrastructureAdapter[AdapterEnvironment: Environment](Infrastru
 
     def generate_artifact_resources(
         self,
-        environment: AdapterEnvironment,
+        environment: E,
         environment_config: KubernetesEnvironmentConfig,
         bolt: Bolt,
         execution_parameters: ExecutionParameters,
@@ -232,7 +222,6 @@ class KubernetesInfrastructureAdapter[AdapterEnvironment: Environment](Infrastru
         service_providers: dict[ProvidedServiceReference, ResolvedProvidedService],
     ) -> list[KubernetesResource]:
         """Generate Kubernetes Resources for a specific ExecutableArtifact."""
-
         k8s_resources: list[KubernetesResource] = []
 
         for generator in self._generators:
@@ -252,22 +241,20 @@ class KubernetesInfrastructureAdapter[AdapterEnvironment: Environment](Infrastru
         return k8s_resources
 
     def _get_docker_image_name(
-        self,
-        environment: AdapterEnvironment,
-        environment_config: KubernetesEnvironmentConfig,
-        bolt: Bolt,
-        artifact: Artifact,
+        self, environment_config: KubernetesEnvironmentConfig, bolt: Bolt, artifact: Artifact
     ) -> str:
         """Get the name of the image to use in a PodSpec Container definition."""
-
-        if not artifact.type.docker_image:
+        docker_image = artifact.type.docker_image
+        if not docker_image:
             raise ValueError()
 
-        if not (image := artifact.type.docker_image.image):
+        image = docker_image.image
+        if not image:
+            # TODO: This needs to be a method
             # No specified image name, so generate one.
             image = f"{bolt.project}_{artifact.name}:{bolt.version}"
 
-        if environment_config.force_image_registry or artifact.build is not None:
+        if environment_config.force_image_registry or docker_image.build is not None:
             # Use configured registry
             registry = environment_config.image_registry
 
@@ -390,7 +377,7 @@ def _generate_deployment(
     # Start PodSpec
     container: dict[str, Any] = {
         "name": artifact.name,
-        "image": adapter._get_docker_image_name(environment, environment_config, bolt, artifact),
+        "image": adapter._get_docker_image_name(environment_config, bolt, artifact),
     }
     pod_spec = {"containers": [container]}
 
@@ -410,7 +397,7 @@ def _generate_deployment(
         container["resources"] = pod_resources
 
     # Required Resources
-    resource_settings = []
+    resource_settings: list[Setting] = []
     resource_service_requirements = []
     for resource_requirement in artifact_execution.requires.resources:
         provided_resource_reference = ProvidedResourceReference(
@@ -422,7 +409,7 @@ def _generate_deployment(
         resource_settings.extend(provided_resource.secrets)
 
         requirement_prefix = resource_requirement.prefix or provided_resource.prefix
-        resource_requirement_requirement = resource_requirement.resource_requirement
+        resource_requirement_requirement = resource_requirement.resource_instance
         aliased_data = resource_requirement_requirement.__pydantic_extra__ or {}
 
         # Re-alias the linked services
@@ -433,9 +420,9 @@ def _generate_deployment(
                         service_requirement.project_name: {
                             service_requirement.artifact_name: {
                                 service_requirement.service_name: {
-                                    "host-alias": aliased_data.get("host-alias", f"{requirement_prefix}_HOST"),
-                                    "port-alias": aliased_data.get("port-alias", f"{requirement_prefix}_PORT"),
-                                    "secure-alias": aliased_data.get("secure-alias", f"{requirement_prefix}_SECURE"),
+                                    "host_alias": aliased_data.get("host_alias", f"{requirement_prefix}_HOST"),
+                                    "port_alias": aliased_data.get("port_alias", f"{requirement_prefix}_PORT"),
+                                    "secure_alias": aliased_data.get("secure_alias", f"{requirement_prefix}_SECURE"),
                                 }
                             }
                         }
@@ -466,10 +453,10 @@ def _generate_deployment(
         service_env_name = f"{provider_artifact_reference.project_name}-{provider_artifact_reference.artifact_name}-{provided_service.name}".upper().replace(
             "-", "_"
         )
-        service_requirement_requirement = service_requirement.service_requirement
-        host_key = service_requirement_requirement.get("host-alias", f"{service_env_name}_HOST")
-        port_key = service_requirement_requirement.get("port-alias", f"{service_env_name}_PORT")
-        secure_key = service_requirement_requirement.get("secure-alias", f"{service_env_name}_SECURE")
+        service_instance = service_requirement.service_instance
+        host_key = service_instance.host_alias or f"{service_env_name}_HOST"
+        port_key = service_instance.port_alias or f"{service_env_name}_PORT"
+        secure_key = service_instance.secure_alias or f"{service_env_name}_SECURE"
 
         env.update(
             {

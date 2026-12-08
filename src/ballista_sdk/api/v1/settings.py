@@ -8,6 +8,8 @@ from .common import BaseNamedModel
 
 
 class SettingDataType(StrEnum):
+    """Type of data contained in a setting."""
+
     BOOL = auto()
     """A boolean."""
     BYTES = auto()
@@ -28,8 +30,8 @@ class SettingDataType(StrEnum):
     """Unsigned 64-bit integer."""
 
 
-SettingValue = bool | bytes | float | str
-"""Supported setting value types."""
+type SettingValue = bool | float | str | bytes
+"""Supported setting value types. Defined in this order so Pydantic parses JSON conveniently."""
 
 
 class BaseSetting(BaseNamedModel, ABC):
@@ -48,4 +50,4 @@ class Secret(BaseSetting):
         return True
 
 
-Setting = Config | Secret
+type Setting = Config | Secret

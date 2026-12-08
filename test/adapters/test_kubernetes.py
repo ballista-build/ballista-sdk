@@ -41,7 +41,7 @@ def simple_bolt_resources():
                 "kind": "Deployment",
                 "metadata": {
                     "annotations": {
-                        "ballista.build/artifact-json": '{"name":"api","execution":{"provides":{"healthchecks":{"alive":{"http":{"service":"http","path":"/healthz"}},"ready":{"http":{"service":"http","path":"/healthz"}},"started":{"http":{"service":"http","path":"/healthz"}}},"services":[{"name":"http","http":80}]},"requires":{"configs":[{"name":"option-a","type":"string"}],"resources":[{"postgres":{"database":{"name":"testdatabase","name-alias":"ALIASED_DATABASE","host-alias":"RENAMED_HOST","port-alias":"OTHER_PORT","secure-alias":"RETITLED_SECURE"}}}],"secrets":[{"name":"secret-a","type":"string"}],"volumes":[{"name":"volume-a","title":"Volume A","capacity":0.01,"path":"/var/volume-a","persistent":true}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
+                        "ballista.build/artifact-json": '{"name":"api","execution":{"provides":{"healthchecks":{"alive":{"http":{"service":"http","path":"/healthz"}},"ready":{"http":{"service":"http","path":"/healthz"}},"started":{"http":{"service":"http","path":"/healthz"}}},"services":[{"name":"http","http":80}]},"requires":{"configs":[{"name":"option-a","type":"string"}],"resources":[{"postgres":{"database":{"name":"testdatabase","name_alias":"ALIASED_DATABASE","host_alias":"RENAMED_HOST","port_alias":"OTHER_PORT","secure_alias":"RETITLED_SECURE"}}}],"secrets":[{"name":"secret-a","type":"string"}],"volumes":[{"name":"volume-a","title":"Volume A","capacity":0.01,"path":"/var/volume-a","persistent":true}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
                     },
                     "labels": {
                         "app.kubernetes.io/instance": "api-1",
@@ -363,7 +363,7 @@ def small_app_bolt_resources():
                 "kind": "Deployment",
                 "metadata": {
                     "annotations": {
-                        "ballista.build/artifact-json": '{"name":"ui","execution":{"provides":{"services":[{"name":"http","http":80}]},"requires":{"services":[{"small-app":{"backend":{"api":{"host-alias":"ALIASED_HOST","port-alias":"ALIASED_PORT","secure-alias":"ALIASED_SECURE"}}}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
+                        "ballista.build/artifact-json": '{"name":"ui","execution":{"provides":{"services":[{"name":"http","http":80}]},"requires":{"services":[{"small-app":{"backend":{"api":{"host_alias":"ALIASED_HOST","port_alias":"ALIASED_PORT","secure_alias":"ALIASED_SECURE"}}}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
                     },
                     "labels": {
                         "app.kubernetes.io/instance": "ui-1.2.3",
@@ -504,7 +504,7 @@ def resource_provider_bolt_resources():
                 "kind": "Deployment",
                 "metadata": {
                     "annotations": {
-                        "ballista.build/artifact-json": '{"name":"dependent","execution":{"requires":{"resources":[{"resource-provider":{"resource":{"name":"mine","name-alias":"DIFFERENT_NAME","host-alias":"DIFFERENT_HOST","port-alias":"DIFFERENT_PORT","secure-alias":"DIFFERENT_SECURE"}}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
+                        "ballista.build/artifact-json": '{"name":"dependent","execution":{"requires":{"resources":[{"resource-provider":{"resource":{"name":"mine","name_alias":"DIFFERENT_NAME","host_alias":"DIFFERENT_HOST","port_alias":"DIFFERENT_PORT","secure_alias":"DIFFERENT_SECURE"}}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
                     },
                     "labels": {
                         "app.kubernetes.io/instance": "dependent-1",
@@ -590,7 +590,7 @@ def resource_provider_bolt_resources():
                 "kind": "Deployment",
                 "metadata": {
                     "annotations": {
-                        "ballista.build/artifact-json": '{"name":"resource","execution":{"provides":{"resources":[{"name":"resource","description":"Resource Description","title":"Resource Provider Resource","configs":[{"name":"test-string","description":"Test string config.","title":"Test String","type":"string"}],"instance_id_fields":["name"],"linked":{"configs":["test-uint32"],"secrets":["test-bool"],"services":[{"postgres":{"server":"postgres"}}]},"prefix":"RESOURCE","requirements":{"properties":{"name":{"type":"string"}},"required":["name"]},"secrets":[{"name":"name","description":"Name of resource","title":"Name","type":"string"}],"transport":{"rest":{"service":"rest","path":"/resources"}}}],"services":[{"name":"rest","http":8000}]},"requires":{"configs":[{"name":"test-uint32","description":"Test unsigned int and linked config.","title":"Test Number","type":"uint32"}],"secrets":[{"name":"test-bool","description":"Test bool and linked secret.","title":"Test Bool","type":"bool"}],"services":[{"postgres":{"server":"postgres"}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
+                        "ballista.build/artifact-json": '{"name":"resource","execution":{"provides":{"resources":[{"name":"resource","description":"Resource Description","title":"Resource Provider Resource","configs":[{"name":"test-string","description":"Test string config.","title":"Test String","type":"string"}],"linked":{"configs":["test-uint32"],"secrets":["test-bool"],"services":[{"postgres":{"server":"postgres"}}]},"prefix":"RESOURCE","requirements":{"properties":{"name":{"type":"string"}},"required":["name"]},"secrets":[{"name":"name","description":"Name of resource","title":"Name","type":"string"}],"transport":{"rest":{"service":"rest","path":"/resources"}}}],"services":[{"name":"rest","http":8000}]},"requires":{"configs":[{"name":"test-uint32","description":"Test unsigned int and linked config.","title":"Test Number","type":"uint32"}],"secrets":[{"name":"test-bool","description":"Test bool and linked secret.","title":"Test Bool","type":"bool"}],"services":[{"postgres":{"server":"postgres"}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
                     },
                     "labels": {
                         "app.kubernetes.io/instance": "resource-1",
@@ -770,13 +770,13 @@ async def test_generate_resources(
 
 
 @pytest.mark.integration
-async def test_determine_execution_parameters(
+async def test_get_execution_parameters(
     bolt: Bolt,
     environment_with_kubernetes_api_adapter: tuple[KubernetesAPIEnvironment, KubernetesAPIInfrastructureAdapter],
 ):
     environment, kubernetes_api_adapter = environment_with_kubernetes_api_adapter
 
-    execution_parameters = await kubernetes_api_adapter.determine_execution_parameters(bolt, environment)
+    execution_parameters = await kubernetes_api_adapter.get_execution_parameters(environment, bolt)
 
     expected_execution_parameters = ExecutionParameters.model_validate(
         {"environments": {"test": {"external_service": {"host": "ballista.build", "secure": True}}}}

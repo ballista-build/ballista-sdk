@@ -1,0 +1,30 @@
+api_version: v1
+artifacts:
+  - name: backend
+    execution:
+      provides:
+        services:
+          - name: api
+            http: 8000
+    type:
+      docker_image:
+        image: hello-world:latest
+  - name: ui
+    execution:
+      provides:
+        services:
+          - name: http
+            http: 80
+      requires:
+        services:
+          - small-app:
+              backend:
+                api:
+                  host_alias: ALIASED_HOST
+                  port_alias: ALIASED_PORT
+                  secure_alias: ALIASED_SECURE
+    type:
+      docker_image:
+        image: "hello-world:latest"
+project: small-app
+version: "1.2.3"

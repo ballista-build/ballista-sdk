@@ -62,7 +62,7 @@ class DockerComposeProject(BaseModel):
     name: str
     networks: dict[str, dict[str, Any]]
     secrets: dict[str, Any] = {}
-    services: dict[str, DockerComposeService]
+    services: dict[str, DockerComposeService] = {}
     volumes: dict[str, DockerComposeProjectVolume] = {}
 
 
@@ -105,18 +105,18 @@ class DockerComposeInfrastructureGenerator:
             setting.sensitive,
         )
 
-    def generate_docker_compose_project_from_bolt(
+    def add_bolt_to_compose_project(
         self,
+        compose_project: DockerComposeProject,
         environment: Environment,
         bolt: Bolt,
         execution_parameters: ExecutionParameters,
         resource_providers: dict[ProvidedResourceReference, ResolvedProvidedResource],
         service_providers: dict[ProvidedServiceReference, ResolvedProvidedService],
-    ) -> DockerComposeProject:
-        """Generate a docker compose project."""
-
-        networks = {f"env-{environment.name}": {"internal": True, "name": f"env-{environment.name}"}}
-        compose_project = DockerComposeProject(name=bolt.project, networks=networks, services={}, volumes={})
+    ):
+        networks = compose_project.networks
+        services = compose_project.services
+        volumes = compose_project.volumes
 
         for artifact in bolt.artifacts:
             if not (artifact_execution := artifact.execution):
@@ -124,12 +124,8 @@ class DockerComposeInfrastructureGenerator:
 
             artifact_ref_name = f"{bolt.project}-{artifact.name}"
 
-            project_network_name = f"project-{bolt.project}"
-            if project_network_name not in networks:
-                compose_project.networks[project_network_name] = {"internal": True, "name": project_network_name}
-
             # We can generate this artifact!
-            artifact_execution_parameters = execution_parameters.params_for_artifact(
+            artifact_execution_parameters = execution_parameters.artifact_params(
                 environment=environment, bolt=bolt, artifact=artifact
             )
             compose_service = self.generate_docker_compose_service_from_artifact(
@@ -142,24 +138,78 @@ class DockerComposeInfrastructureGenerator:
                 service_providers=service_providers,
             )
 
+            # Create a "provider service" entry for every Resource Requirement
+            for req in artifact_execution.requires.resources:
+                _, resource_provider_artifact_reference = resource_providers[
+                    ProvidedResourceReference(project_name=req.project_name, resource_name=req.resource_name)
+                ]
+
+                provider_service_name = f"ballista-resource-{req.project_name}-{req.resource_name}"
+                compose_service.depends_on[provider_service_name] = {"condition": "service_healthy"}
+
+                options = {
+                    "artifact-project": bolt.project,
+                    "artifact-name": artifact.name,
+                    "artifact-version": bolt.version,
+                    "resource-project": req.project_name,
+                    "resource-name": req.resource_name,
+                    "resource-instance-json": req.resource_instance.model_dump_json(exclude_unset=True),
+                }
+
+                services[provider_service_name] = DockerComposeService(
+                    depends_on={
+                        f"{resource_provider_artifact_reference.project_name}-{resource_provider_artifact_reference.artifact_name}": {
+                            "condition": "service_healthy"
+                        }
+                    },
+                    provider={"type": "ballista", "options": options},
+                )
+
             for service in artifact_execution.provides.services:
                 external_service_parameters = artifact_execution_parameters.external_services.get(service.name)
                 if external_service_parameters and external_service_parameters.host is not None:
                     network_name = f"external-{external_service_parameters.host}"
 
-                    if network_name not in compose_project.networks:
-                        compose_project.networks = compose_project.networks | {network_name: {"name": network_name}}
+                    if network_name not in networks:
+                        networks[network_name] = {"name": network_name}
 
-            compose_project.services[artifact_ref_name] = compose_service
+            services[artifact_ref_name] = compose_service
 
-            compose_project.volumes = compose_project.volumes | {
-                f"{artifact_ref_name}-{volume.name}": DockerComposeProjectVolume(
-                    driver="local",
-                    name=volume.title.replace(" ", "-") if volume.title else volume.name.replace(" ", "-"),
-                )
-                for volume in artifact_execution.requires.volumes
-                if volume.persistent
-            }
+            volumes.update(
+                {
+                    f"{artifact_ref_name}-{volume.name}": DockerComposeProjectVolume(
+                        driver="local",
+                        name=volume.title.replace(" ", "-") if volume.title else volume.name.replace(" ", "-"),
+                    )
+                    for volume in artifact_execution.requires.volumes
+                    if volume.persistent
+                }
+            )
+
+        compose_project.networks = networks
+        compose_project.services = services
+        compose_project.volumes = volumes
+
+    def generate_docker_compose_project_from_bolt(
+        self,
+        environment: Environment,
+        bolt: Bolt,
+        execution_parameters: ExecutionParameters,
+        resource_providers: dict[ProvidedResourceReference, ResolvedProvidedResource],
+        service_providers: dict[ProvidedServiceReference, ResolvedProvidedService],
+    ) -> DockerComposeProject:
+        """Generate a docker compose project."""
+
+        compose_project = DockerComposeProject(
+            name=bolt.project,
+            networks={f"env-{environment.name}": {"internal": True, "name": f"env-{environment.name}"}},
+            services={},
+            volumes={},
+        )
+
+        self.add_bolt_to_compose_project(
+            compose_project, environment, bolt, execution_parameters, resource_providers, service_providers
+        )
 
         return compose_project
 
@@ -174,13 +224,26 @@ class DockerComposeInfrastructureGenerator:
         service_providers: dict[ProvidedServiceReference, ResolvedProvidedService],
     ) -> DockerComposeService:
         """Generate a docker compose Service definition for an ExecutableArtifact."""
+        docker_image = artifact.type.docker_image
+        if not docker_image:
+            raise ValueError()
 
+        env_network_name = f"env-{environment.name}"
         artifact_ref_name = _get_artifact_ref_name(bolt, artifact)
         artifact_reference = ArtifactReference(bolt.project, artifact.name, bolt.version)
 
-        compose_service = DockerComposeService(
-            container_name=artifact_ref_name, networks={f"project-{bolt.project}": {}, f"env-{environment.name}": {}}
-        )
+        compose_service = DockerComposeService(container_name=artifact_ref_name, image=docker_image.image, networks={})
+
+        # Building
+        if build := docker_image.build:
+            compose_service.build = {"target": build.target}
+            if build.context:
+                compose_service.build["context"] = build.context
+            if build.dockerfile:
+                compose_service.build["dockerfile"] = build.dockerfile
+
+            # TODO: Implement better development specs
+            compose_service.develop = {"watch": [{"action": "rebuild", "path": "."}]}
 
         # Virtual Provided Services
         extra_hosts = {vps.service.name: vps.ipv4_address for vps in bolt.provides.services}
@@ -206,7 +269,7 @@ class DockerComposeInfrastructureGenerator:
 
         # TODO: Hoist these out so they can be provider services
         # Resource Requirements
-        resource_settings = []
+        resource_settings: list[Setting] = []
         resource_service_requirements = []
         depends_keys = set()
         for resource_requirement in artifact_execution.requires.resources:
@@ -219,8 +282,8 @@ class DockerComposeInfrastructureGenerator:
             resource_settings.extend(provided_resource.secrets)
 
             requirement_prefix = resource_requirement.prefix or provided_resource.prefix
-            resource_requirement_requirement = resource_requirement.resource_requirement
-            aliased_data = resource_requirement_requirement.__pydantic_extra__ or {}
+            resource_instance = resource_requirement.resource_instance
+            aliased_data = resource_instance.__pydantic_extra__ or {}
 
             # Re-alias the linked services
             resource_service_requirements.extend(
@@ -230,10 +293,10 @@ class DockerComposeInfrastructureGenerator:
                             service_requirement.project_name: {
                                 service_requirement.artifact_name: {
                                     service_requirement.service_name: {
-                                        "host-alias": aliased_data.get("host-alias", f"{requirement_prefix}_HOST"),
-                                        "port-alias": aliased_data.get("port-alias", f"{requirement_prefix}_PORT"),
-                                        "secure-alias": aliased_data.get(
-                                            "secure-alias", f"{requirement_prefix}_SECURE"
+                                        "host_alias": aliased_data.get("host_alias", f"{requirement_prefix}_HOST"),
+                                        "port_alias": aliased_data.get("port_alias", f"{requirement_prefix}_PORT"),
+                                        "secure_alias": aliased_data.get(
+                                            "secure_alias", f"{requirement_prefix}_SECURE"
                                         ),
                                     }
                                 }
@@ -243,6 +306,9 @@ class DockerComposeInfrastructureGenerator:
                     for service_requirement in provided_resource.linked.services
                 ]
             )
+
+            if env_network_name not in compose_service.networks:
+                compose_service.networks[env_network_name] = {}
 
             depends_keys.add(f"{provider_artifact_reference.project_name}-{provider_artifact_reference.artifact_name}")
 
@@ -267,10 +333,10 @@ class DockerComposeInfrastructureGenerator:
             service_env_name = f"{provider_artifact_reference.project_name}-{provider_artifact_reference.artifact_name}-{provided_service.name}".upper().replace(
                 "-", "_"
             )
-            service_requirement_requirement = service_requirement.service_requirement
-            host_key = service_requirement_requirement.get("host-alias", f"{service_env_name}_HOST")
-            port_key = service_requirement_requirement.get("port-alias", f"{service_env_name}_PORT")
-            secure_key = service_requirement_requirement.get("secure-alias", f"{service_env_name}_SECURE")
+            service_instance = service_requirement.service_instance
+            host_key = service_instance.host_alias or f"{service_env_name}_HOST"
+            port_key = service_instance.port_alias or f"{service_env_name}_PORT"
+            secure_key = service_instance.secure_alias or f"{service_env_name}_SECURE"
 
             env.update(
                 {
@@ -279,6 +345,9 @@ class DockerComposeInfrastructureGenerator:
                     secure_key: "true" if provided_service.secure else "false",
                 }
             )
+
+            if env_network_name not in compose_service.networks:
+                compose_service.networks[env_network_name] = {}
 
             depends_keys.add(f"{provider_artifact_reference.project_name}-{provider_artifact_reference.artifact_name}")
 
@@ -294,6 +363,8 @@ class DockerComposeInfrastructureGenerator:
                 continue
 
             services_provided[service.name] = service
+            if env_network_name not in compose_service.networks:
+                compose_service.networks[env_network_name] = {}
 
             key = service.name.upper().replace("-", "_") + "_SERVICE"
             host = "localhost"
@@ -333,17 +404,6 @@ class DockerComposeInfrastructureGenerator:
             # Docker Compose only supports a single healthcheck
             if probe := (healthchecks.ready or healthchecks.alive or healthchecks.started):
                 compose_service.healthcheck = _generate_healthcheck(probe, services_provided)
-
-        # Building
-        if build := artifact.build:
-            compose_service.build = {"dockerfile": build.dockerfile or "Dockerfile"}
-            if build.dockerfile_target:
-                compose_service.build["target"] = build.dockerfile_target
-
-            # TODO: Implement better development specs
-            compose_service.develop = {"watch": [{"action": "rebuild", "path": "."}]}
-        else:
-            compose_service.image = artifact.type.docker_image.image or artifact.name
 
         # Volumes
         for volume in artifact_execution.requires.volumes:

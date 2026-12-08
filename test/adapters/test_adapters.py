@@ -2,7 +2,11 @@ import pytest
 
 from ballista_sdk.adapters import InfrastructureAdapter
 from ballista_sdk.adapters.exceptions import ArtifactNotFound, ProvidedResourceNotFound, ProvidedServiceNotFound
-from ballista_sdk.adapters.infrastructure import ArtifactReference, ResolvedProvidedResource
+from ballista_sdk.adapters.infrastructure import (
+    ArtifactReference,
+    ResolvedProvidedResource,
+    transport_resource_provider,
+)
 from ballista_sdk.adapters.resources.transports import RESTResourceProviderTransport
 from ballista_sdk.api.v1 import Bolt, Environment, EnvironmentTier, ResourceRequirement, ServiceRequirement
 
@@ -26,7 +30,7 @@ async def test_transport_resource_provider(
     resolved_provided_resource: ResolvedProvidedResource,
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    transport = await infrastructure_adapter.transport_resource_provider(environment, resolved_provided_resource)
+    transport = await transport_resource_provider(infrastructure_adapter, environment, resolved_provided_resource)
 
     assert isinstance(transport, RESTResourceProviderTransport)
 
@@ -115,21 +119,21 @@ async def test_resolve_service_not_found(
 
 async def test_list_artifacts(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    artifacts = list(await infrastructure_adapter.list_artifacts([environment]))
+    artifacts = list(await infrastructure_adapter.list_artifacts(environment))
 
     assert artifacts
 
 
 async def test_list_bolts(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    bolts = list(await infrastructure_adapter.list_bolts([environment]))
+    bolts = list(await infrastructure_adapter.list_bolts(environment))
 
     assert bolts
 
 
 async def test_list_projects(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    projects = list(await infrastructure_adapter.list_projects([environment], project_names=["postgres"]))
+    projects = list(await infrastructure_adapter.list_projects(environment, project_names=["postgres"]))
 
     assert projects
 
@@ -143,7 +147,7 @@ async def test_list_provided_resources(
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
     provided_resources = list(
-        await infrastructure_adapter.list_provided_resources([environment], project_names=["postgres"])
+        await infrastructure_adapter.list_provided_resources(environment, project_names=["postgres"])
     )
 
     assert provided_resources
@@ -161,7 +165,7 @@ async def test_list_provided_services(
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
     provided_services = list(
-        await infrastructure_adapter.list_provided_services([environment], project_names=["postgres"])
+        await infrastructure_adapter.list_provided_services(environment, project_names=["postgres"])
     )
 
     assert provided_services
@@ -178,7 +182,7 @@ async def test_list_resource_requirements(
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
     required_resources = list(
-        await infrastructure_adapter.list_resource_requirements([environment], project_names=["test-app"])
+        await infrastructure_adapter.list_resource_requirements(environment, project_names=["test-app"])
     )
 
     assert required_resources
@@ -198,7 +202,7 @@ async def test_list_service_requirements(
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
     required_services = list(
-        await infrastructure_adapter.list_service_requirements([environment], project_names=["test-app"])
+        await infrastructure_adapter.list_service_requirements(environment, project_names=["test-app"])
     )
 
     assert required_services
