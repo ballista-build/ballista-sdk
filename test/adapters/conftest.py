@@ -1,149 +1,40 @@
+from collections.abc import Callable
+from unittest import mock
+
 import pytest
 
 from ballista_sdk.adapters import InfrastructureAdapter
 from ballista_sdk.adapters.docker_compose import DockerComposeInfrastructureAdapter
+from ballista_sdk.adapters.infrastructure import ArtifactReference, ResolvedProvidedResource
 from ballista_sdk.adapters.kubernetes import KubernetesAPIInfrastructureAdapter
 from ballista_sdk.adapters.kubernetes.environments import KubernetesAPIEnvironment
+from ballista_sdk.adapters.resources.transports import ResourceProviderTransport
 from ballista_sdk.api.v1 import Bolt, Environment
 
 
 @pytest.fixture(scope="session")
-def postgres_bolt() -> Bolt:
-    postgres_probe = {"exec": {"commands": ["pg_isready -U $POSTGRES_USER"], "shell": True}}
+def postgres_bolt(fixture_bolts: Callable[[str], Bolt]) -> Bolt:
+    return fixture_bolts("postgres")
 
-    return Bolt.model_validate(
-        {
-            "api_version": "v1",
-            "artifacts": [
-                {
-                    "execution": {
-                        "provides": {
-                            "healthchecks": {
-                                "alive": postgres_probe,
-                                "ready": postgres_probe,
-                                "started": postgres_probe,
-                            },
-                            "services": [{"name": "postgres", "tcp": 5432}],
-                        },
-                        "requires": {
-                            "secrets": [
-                                {
-                                    "description": "Username for the default/root login.",
-                                    "name": "root-username",
-                                    "title": "Root Username",
-                                    "type": "string",
-                                },
-                                {
-                                    "description": "Password for the default/root login.",
-                                    "name": "root-password",
-                                    "title": "Root Password",
-                                    "type": "string",
-                                },
-                            ],
-                            "volumes": [
-                                {
-                                    "capacity": 0.1,
-                                    "name": "data",
-                                    "path": "/var/lib/postgresql/data",
-                                    "persistent": True,
-                                    "title": "PostgreSQL Data",
-                                }
-                            ],
-                        },
-                    },
-                    "name": "server",
-                    "type": {"docker_image": {"image": "postgres:18.1"}},
-                },
-                {
-                    "name": "resource-providers",
-                    "execution": {
-                        "provides": {
-                            "resources": [
-                                {
-                                    "name": "database",
-                                    "description": "Postgres Database",
-                                    "instance_id_fields": ["name"],
-                                    "linked": {"services": [{"postgres": {"server": "postgres"}}]},
-                                    "prefix": "POSTGRES",
-                                    "requirements": {"properties": {"name": {"type": "string"}}, "required": ["name"]},
-                                    "secrets": [
-                                        {
-                                            "type": "string",
-                                            "description": "Name of Postgres database.",
-                                            "name": "name",
-                                            "title": "Database Name",
-                                        },
-                                        {
-                                            "type": "string",
-                                            "description": "Login username to access database.",
-                                            "name": "username",
-                                            "title": "Username",
-                                        },
-                                        {
-                                            "type": "string",
-                                            "description": "Login password to access database.",
-                                            "name": "password",
-                                            "title": "Password",
-                                        },
-                                    ],
-                                    "services": [{"postgres": {"server": "postgres"}}],
-                                    "title": "Postgres Database",
-                                    "transport": {"rest": {"path": "/resources", "service": "rest"}},
-                                },
-                            ],
-                            "services": [{"name": "rest", "http": 8000}],
-                        },
-                        "requires": {
-                            "secrets": [
-                                {
-                                    "alias": "POSTGRES_USERNAME",
-                                    "description": "Username for service account.",
-                                    "name": "username",
-                                    "title": "Service Account Username",
-                                    "type": "string",
-                                },
-                                {
-                                    "alias": "POSTGRES_PASSWORD",
-                                    "description": "Password for service account.",
-                                    "name": "password",
-                                    "title": "Service Account Password",
-                                    "type": "string",
-                                },
-                            ],
-                            "services": [{"postgres": {"server": "postgres"}}],
-                        },
-                    },
-                    "type": {"docker_image": {"image": ""}},
-                },
-            ],
-            "project": "postgres",
-            "version": "18.1",
-        }
+
+@pytest.fixture(scope="session")
+def resolved_postgres_database_resource(postgres_bolt: Bolt) -> ResolvedProvidedResource:
+    artifact = postgres_bolt.artifacts[1]
+
+    assert artifact.execution
+
+    return ResolvedProvidedResource(
+        artifact.execution.provides.resources[0],
+        ArtifactReference(
+            project_name=postgres_bolt.project, artifact_name=artifact.name, version=postgres_bolt.version
+        ),
     )
 
 
 @pytest.fixture(scope="session")
-def pg_test_app() -> Bolt:
+def pg_test_app(fixture_bolts: Callable[[str], Bolt]) -> Bolt:
     """A Bolt that requires a Postgres Database resource and service."""
-    return Bolt.model_validate(
-        {
-            "api_version": "v1",
-            "artifacts": [
-                {
-                    "name": "api",
-                    "execution": {
-                        "requires": {
-                            "resources": [{"postgres": {"database": {"name": "mine"}}}],
-                            "services": [{"postgres": {"server": "postgres"}}],
-                        }
-                    },
-                    "type": {"docker_image": {"image": "hello-world:latest"}},
-                }
-            ],
-            "project": "test-app",
-            "version": "1.0.0",
-        }
-    )
+    return fixture_bolts("test-app")
 
 
 @pytest.fixture(scope="session")
@@ -192,3 +83,8 @@ def environment_with_infrastructure_adapter(
 
     else:
         return environment_with_kubernetes_api_adapter
+
+
+@pytest.fixture
+def mock_resource_provider_transport() -> ResourceProviderTransport:
+    return mock.Mock(spec=ResourceProviderTransport, name="MockResourceProviderTransport")

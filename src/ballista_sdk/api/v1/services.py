@@ -47,17 +47,21 @@ class VirtualProvidedService(BaseModel):
     service: ProvidedService
 
 
+class ServiceAliases(BaseModel):
+    host: AliasField = None
+    port: AliasField = None
+    secure: AliasField = None
+
+
 class ServiceInstance(BaseModel):
-    host_alias: AliasField = None
-    port_alias: AliasField = None
-    secure_alias: AliasField = None
+    alias: Annotated[ServiceAliases, Field(default_factory=ServiceAliases)]
 
 
 class ServiceRequirement(BaseOneOfModel):
     """Requirement for a ProvidedService.
 
     Short-hand definition:
-    ```
+    ```yaml
     project:
         artifact: service
     ```
@@ -67,9 +71,10 @@ class ServiceRequirement(BaseOneOfModel):
     project:
         artifact:
             service:
-                host_alias: ALIASED_HOST
-                port_alias: ALIASED_PORT
-                secure_alias: ALIASED_SECURE
+                alias:
+                    host: ALIASED_HOST
+                    port: ALIASED_PORT
+                    secure: ALIASED_SECURE
     ```
     """
 

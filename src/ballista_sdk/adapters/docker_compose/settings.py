@@ -13,11 +13,15 @@ from ballista_sdk.api.v1 import (
     SettingValue,
 )
 
-from .generation import generate_artifact_setting_envfile_filename, generate_resource_setting_envfile_filename
+from .generation import (
+    envvarize,
+    generate_artifact_setting_envfile_filename,
+    generate_resource_setting_envfile_filename,
+)
 
 
-def _envize(v: str) -> str:
-    return v.upper().replace("-", "_")
+def _setting_key(bound_setting: BoundSetting) -> str:
+    return envvarize(*bound_setting.names)
 
 
 @dataclass
@@ -37,14 +41,7 @@ class DockerComposeSettingsAdapter(SettingsAdapter):
             self._write_object(filename, obj)
 
     def _get_bound_setting_env_filename(self, environment: Environment, bound_setting: BoundSetting) -> str:
-        if bound_setting.artifact:
-            return generate_artifact_setting_envfile_filename(bound_setting.artifact, bound_setting.setting.sensitive)
-        elif bound_setting.provided_resource:
-            return generate_resource_setting_envfile_filename(
-                bound_setting.provided_resource, bound_setting.setting.sensitive
-            )
-        else:
-            raise ValueError("BoundSetting needs an artifact or resource reference.")
+        return generate_artifact_setting_envfile_filename(bound_setting.artifact_ref, bound_setting.setting.sensitive)
 
     def _delete_object(self, filename: str):
         self._loaded.pop(filename, None)
@@ -56,8 +53,7 @@ class DockerComposeSettingsAdapter(SettingsAdapter):
         if obj is None:
             raise ValueError()
 
-        setting_key = bound_setting.alias or bound_setting.setting.name
-        obj.pop(_envize(setting_key), None)
+        obj.pop(_setting_key(bound_setting), None)
         self._pending_writes[filename] = obj
 
     def exists(self, environment: Environment, bound_setting: BoundSetting) -> bool:
@@ -67,8 +63,7 @@ class DockerComposeSettingsAdapter(SettingsAdapter):
         if obj is None:
             return False
 
-        setting_key = bound_setting.alias or bound_setting.setting.name
-        return _envize(setting_key) in obj
+        return _setting_key(bound_setting) in obj
 
     def _read_object(self, filename: str) -> dict[str, str] | None:
         if os.path.exists(filename):
@@ -86,8 +81,8 @@ class DockerComposeSettingsAdapter(SettingsAdapter):
         filename = self._get_bound_setting_env_filename(environment, bound_setting)
 
         obj = self._read_cached_object(filename)
-        setting_key = bound_setting.alias or bound_setting.setting.name
-        if obj is None or (value := obj[_envize(setting_key)]) is None:
+        setting_key = _setting_key(bound_setting)
+        if obj is None or (value := obj[setting_key]) is None:
             raise ValueError()
 
         match bound_setting.setting.type:
@@ -123,7 +118,7 @@ class DockerComposeSettingsAdapter(SettingsAdapter):
         else:
             encoded_value = str(value)
 
-        setting_key = bound_setting.alias or bound_setting.setting.name
-        obj[_envize(setting_key)] = encoded_value
+        setting_key = _setting_key(bound_setting)
+        obj[setting_key] = encoded_value
 
         self._pending_writes[filename] = obj

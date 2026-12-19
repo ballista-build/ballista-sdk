@@ -70,6 +70,10 @@ def _generate_envfile_filename(ref_name: str, sensitive: bool) -> str:
     return ref_name + ("-secrets" if sensitive else "-configs") + ".env"
 
 
+def envvarize(*values: str) -> str:
+    return "_".join([v.upper().replace("-", "_") for v in values])
+
+
 def generate_artifact_setting_envfile_filename(artifact_reference: ArtifactReference, sensitive: bool) -> str:
     return _generate_envfile_filename(
         f"{artifact_reference.project_name}-{artifact_reference.artifact_name}", sensitive
@@ -281,11 +285,11 @@ class DockerComposeInfrastructureGenerator:
             resource_settings.extend(provided_resource.configs)
             resource_settings.extend(provided_resource.secrets)
 
-            requirement_prefix = resource_requirement.prefix or provided_resource.prefix
+            prefix = (provided_resource_reference.project_name, provided_resource_reference.resource_name)
             resource_instance = resource_requirement.resource_instance
-            aliased_data = resource_instance.__pydantic_extra__ or {}
+            aliases = resource_instance.alias
 
-            # Re-alias the linked services
+            # Re-alias the linked services according to the resource requirement's configuration.
             resource_service_requirements.extend(
                 [
                     ServiceRequirement.model_validate(
@@ -293,11 +297,11 @@ class DockerComposeInfrastructureGenerator:
                             service_requirement.project_name: {
                                 service_requirement.artifact_name: {
                                     service_requirement.service_name: {
-                                        "host_alias": aliased_data.get("host_alias", f"{requirement_prefix}_HOST"),
-                                        "port_alias": aliased_data.get("port_alias", f"{requirement_prefix}_PORT"),
-                                        "secure_alias": aliased_data.get(
-                                            "secure_alias", f"{requirement_prefix}_SECURE"
-                                        ),
+                                        "alias": {
+                                            "host": aliases.get("host", envvarize(*prefix, "host")),
+                                            "port": aliases.get("port", envvarize(*prefix, "port")),
+                                            "secure": aliases.get("secure", envvarize(*prefix, "secure")),
+                                        }
                                     }
                                 }
                             }
@@ -330,19 +334,21 @@ class DockerComposeInfrastructureGenerator:
                 # WTF is it?
                 continue
 
-            service_env_name = f"{provider_artifact_reference.project_name}-{provider_artifact_reference.artifact_name}-{provided_service.name}".upper().replace(
-                "-", "_"
+            prefix = (
+                provider_artifact_reference.project_name,
+                provider_artifact_reference.artifact_name,
+                provided_service.name,
             )
             service_instance = service_requirement.service_instance
-            host_key = service_instance.host_alias or f"{service_env_name}_HOST"
-            port_key = service_instance.port_alias or f"{service_env_name}_PORT"
-            secure_key = service_instance.secure_alias or f"{service_env_name}_SECURE"
+            host_key = (service_instance.alias.host,) if service_instance.alias.host else prefix + ("host",)
+            port_key = (service_instance.alias.port,) if service_instance.alias.port else prefix + ("port",)
+            secure_key = (service_instance.alias.secure,) if service_instance.alias.secure else prefix + ("secure",)
 
             env.update(
                 {
-                    host_key: provided_service_host,
-                    port_key: str(port_service),
-                    secure_key: "true" if provided_service.secure else "false",
+                    envvarize(*host_key): provided_service_host,
+                    envvarize(*port_key): str(port_service),
+                    envvarize(*secure_key): "true" if provided_service.secure else "false",
                 }
             )
 
@@ -366,11 +372,11 @@ class DockerComposeInfrastructureGenerator:
             if env_network_name not in compose_service.networks:
                 compose_service.networks[env_network_name] = {}
 
-            key = service.name.upper().replace("-", "_") + "_SERVICE"
+            prefix = (service.name, "service")
             host = "localhost"
             path = "/"
             secure = service.secure
-            env[f"{key}_PORT"] = str(port_service)
+            env[envvarize(*prefix, "port")] = str(port_service)
 
             external_service_parameters = artifact_execution_parameters.external_services.get(service.name)
             if external_service_parameters and external_service_parameters.host is not None:
@@ -394,10 +400,10 @@ class DockerComposeInfrastructureGenerator:
                     }
                 )
 
-            env[f"{key}_HOST"] = host
-            env[f"{key}_SECURE"] = "true" if secure else "false"
+            env[envvarize(*prefix, "host")] = host
+            env[envvarize(*prefix, "secure")] = "true" if secure else "false"
             if service.http:
-                env[f"{key}_PATH"] = path
+                env[envvarize(*prefix, "path")] = path
 
         # Healthchecks; processed after services as they can depend on them.
         if healthchecks := artifact_execution.provides.healthchecks:

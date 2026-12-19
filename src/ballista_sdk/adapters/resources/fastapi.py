@@ -1,7 +1,10 @@
+from email.policy import HTTP
+
 try:
-    from fastapi import APIRouter, Depends, Query, Response
+    from fastapi import APIRouter, Depends, Query, Response, Security
     from fastapi import exceptions as fastapi_exceptions
     from fastapi import status as fastapi_status
+    from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
     HAS_FASTAPI = True
 except ImportError:
@@ -53,13 +56,21 @@ def resource_provider_to_apirouter[R: ResourceInstance](
     resource_provider: ResourceProvider[R],
 ) -> APIRouter:
     """Creates a FastAPI APIRouter that is bound to a specific Ballista ResourceProvider."""
+    # Shitty auth
+    bearer = HTTPBearer()
+
+    def get_authenticated_user(credentials: Annotated[HTTPAuthorizationCredentials, Depends(bearer)]) -> str:
+        if credentials.credentials == "BALLISTA":
+            return "BALLISTA"
+
+        raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_401_UNAUTHORIZED)
+
     # Base router for resource name plus environment info.
     provider_router = APIRouter(
         prefix=f"/{resource_name}" + "/{environment_tier}/{environment_name}",
         tags=[resource_name],
+        dependencies=[Depends(get_authenticated_user)],
     )
-
-    # TODO: AUTH
 
     @provider_router.get("")
     async def get_status(environment: DepEnvironment, response: Response) -> ResourceProviderStatusResponse:

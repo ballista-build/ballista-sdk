@@ -38,6 +38,7 @@ from .resources import (
     ResourceInstance,
     ResourceProviderStatus,
     ResourceRequirement,
+    ResourceRequirementInstance,
     ResourceStatus,
     RESTProvidedResourceTransport,
 )
@@ -78,6 +79,7 @@ __all__ = [
     "ResourceInstance",
     "ResourceProviderStatus",
     "ResourceRequirement",
+    "ResourceRequirementInstance",
     "ResourceStatus",
     "RESTProvidedResourceTransport",
     "ScalingExecutionParameters",

@@ -1,6 +1,6 @@
 """Internal primitives."""
 
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from ballista_sdk.api.v1 import ProvidedResource, ProvidedService, ResourceInstance, Setting
 
@@ -34,6 +34,8 @@ class ProvidedResourceReference(NamedTuple):
 
 
 class ProvidedServiceReference(NamedTuple):
+    """Reference to a Provided Service by its name, the Artifact's name, and the Project's name its in."""
+
     project_name: str
     artifact_name: str
     service_name: str
@@ -68,15 +70,61 @@ class ResolvedProvidedService(NamedTuple):
         )
 
 
-class BoundSetting(NamedTuple):
-    """A Setting bound to an owner."""
+class BoundSetting(Protocol):
+    """A Setting bound to an Artifact."""
 
-    artifact: ArtifactReference
+    @property
+    def artifact_ref(self) -> ArtifactReference:
+        """ArtifactReference bound to a Setting."""
+        ...
+
+    @property
+    def setting(self) -> Setting:
+        """Setting bound to an Artifact."""
+        ...
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Name of Artifact + Setting."""
+        ...
+
+
+class BoundArtifactSetting(NamedTuple):
+    """A Setting from a specific Artifact bound for its own use."""
+
+    artifact_ref: ArtifactReference
+    """ArtifactReference setting is bound to."""
     setting: Setting
-    """Artifact setting."""
+    """Setting to bind to an Artifact."""
     alias: str | None = None
 
-    provided_resource: ProvidedResourceReference | None = None
-    """Resource setting originated from."""
+    @property
+    def names(self) -> tuple[str, ...]:
+        if self.alias:
+            return (self.alias,)
 
-    resource: ResourceInstance | None = None
+        return (self.setting.name,)
+
+
+class BoundResourceSetting(NamedTuple):
+    """A Setting from a ProvidedResource bound for use by a specific Artifact."""
+
+    artifact_ref: ArtifactReference
+    provided_resource_ref: ProvidedResourceReference
+    setting: Setting
+    resource: ResourceInstance
+    alias: str | None = None
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        if self.alias:
+            return (self.alias,)
+
+        resource_fields = dict(self.resource)
+        resource_fields.pop("alias", None)
+
+        return (
+            self.provided_resource_ref
+            + tuple("null" if v is None else str(v) for v in resource_fields.values())
+            + (self.setting.name,)
+        )

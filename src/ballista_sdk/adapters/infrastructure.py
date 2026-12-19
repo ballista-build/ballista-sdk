@@ -29,7 +29,7 @@ from .primitives import (
 )
 from .repository import BoltRepository
 from .resources.transports import ResourceProviderTransport, RESTResourceProviderTransport
-from .settings import SETTING_DEFAULT_VALUES, BoundSetting, SettingsAdapter
+from .settings import SETTING_DEFAULT_VALUES, BoundArtifactSetting, BoundResourceSetting, BoundSetting, SettingsAdapter
 
 
 class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Protocol):
@@ -142,15 +142,16 @@ def _destroy_resources(artifact: ArtifactReference, environment: Environment):
     pass
 
 
-async def init_artifact_settings_to_write(
-    environment: Environment, bolt: Bolt, artifact: Artifact
-) -> list[tuple[BoundSetting, SettingValue]]:
+async def pair_artifact_settings_with_values(
+    bolt: Bolt, artifact: Artifact
+) -> list[tuple[BoundArtifactSetting, SettingValue]]:
+    """Pair all Artifact settings with default values according to their types."""
     if not artifact.execution:
         return []
 
     return [
         (
-            BoundSetting(
+            BoundArtifactSetting(
                 ArtifactReference(
                     project_name=bolt.project,
                     artifact_name=artifact.name,
@@ -164,49 +165,51 @@ async def init_artifact_settings_to_write(
     ]
 
 
-# TODO: Put this somewhere else
-async def get_resource_settings_to_write(
+# TODO: Put this somewhere else?
+async def pair_resource_settings_with_values(
     transport: ResourceProviderTransport,
     environment: Environment,
-    artifact: ArtifactReference,
+    artifact_ref: ArtifactReference,
     resolved_provided_resource: ResolvedProvidedResource,
     resource_requirement: ResourceRequirement,
     *,
     force_update: bool = False,
-) -> list[tuple[BoundSetting, SettingValue]]:
-    """Get BoundSettings and values to write."""
+) -> list[tuple[BoundResourceSetting, SettingValue]]:
+    """Pair BoundResourceSettings and values based on the status of the Resource."""
     provided_resource = resolved_provided_resource.provided_resource
-    provided_resource_reference = resolved_provided_resource.provided_resource_reference
-    resource = resource_requirement.resource_instance
-    aliased_data = resource.__pydantic_extra__ or {}
 
-    resource_status, _, _ = await transport.get_resource_status(environment, artifact, resource)
+    resource = resource_requirement.resource_instance
+
+    resource_status, _, _ = await transport.get_resource_status(environment, artifact_ref, resource)
 
     if resource_status == ResourceStatus.NOT_FOUND:
         # Resource not found, so provision it.
-        _, config_values, secret_values = await transport.provision_resource(environment, artifact, resource)
+        _, config_values, secret_values = await transport.provision_resource(environment, artifact_ref, resource)
 
-        # Verify all secrets are accounted for, as they ARE required.
-        missing_secrets = [s.name for s in provided_resource.secrets if secret_values.get(s.name) is None]
-        if missing_secrets:
-            raise Exception(f"NEEDED: f{missing_secrets}")
+        required_settings_missing = [
+            s
+            for settings, values in [
+                (provided_resource.configs, config_values),
+                (provided_resource.secrets, secret_values),
+            ]
+            for s in settings
+            if s.required and values.get(s.name) is None
+        ]
+        if required_settings_missing:
+            raise Exception(f"NEEDED: f{required_settings_missing}")
 
     elif force_update:
         # Resource exists; force an update.
-        _, config_values, secret_values = await transport.update_resource(environment, artifact, resource)
+        _, config_values, secret_values = await transport.update_resource(environment, artifact_ref, resource)
 
     else:
         return []
 
+    aliases = resource.alias
+    provided_resource_ref = resolved_provided_resource.provided_resource_reference
     return [
         (
-            BoundSetting(
-                artifact,
-                setting,
-                aliased_data.get(f"{setting.name}_alias"),
-                provided_resource_reference,
-                resource,
-            ),
+            BoundResourceSetting(artifact_ref, provided_resource_ref, setting, resource, aliases.get(setting.name)),
             values[setting.name],
         )
         for settings, values in [

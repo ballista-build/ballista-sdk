@@ -13,7 +13,6 @@ from ballista_sdk.api.v1 import (
     Environment,
     ExecutionParameters,
 )
-from ballista_sdk.bolts.v1 import BoltV1Factory
 
 
 @pytest.fixture
@@ -33,7 +32,7 @@ def simple_docker_compose_project():
                         "artifact-project": "simple",
                         "artifact-version": "1",
                         "resource-project": "postgres",
-                        "resource-instance-json": '{"name":"testdatabase","name_alias":"ALIASED_DATABASE","host_alias":"RENAMED_HOST","port_alias":"OTHER_PORT","secure_alias":"RETITLED_SECURE"}',
+                        "resource-instance-json": '{"alias":{"name":"ALIASED_DATABASE","host":"RENAMED_HOST","port":"OTHER_PORT","secure":"RETITLED_SECURE"},"name":"testdatabase"}',
                         "resource-name": "database",
                     },
                     "type": "ballista",
@@ -159,7 +158,7 @@ def resource_provider_docker_compose_project():
                         "artifact-name": "dependent",
                         "artifact-project": "resource-provider",
                         "artifact-version": "1",
-                        "resource-instance-json": '{"name":"mine","name_alias":"DIFFERENT_NAME","host_alias":"DIFFERENT_HOST","port_alias":"DIFFERENT_PORT","secure_alias":"DIFFERENT_SECURE"}',
+                        "resource-instance-json": '{"alias":{"name":"DIFFERENT_NAME","host":"DIFFERENT_HOST","port":"DIFFERENT_PORT","secure":"DIFFERENT_SECURE"},"name":"mine"}',
                         "resource-name": "resource",
                         "resource-project": "resource-provider",
                     },
@@ -221,37 +220,24 @@ def resource_provider_docker_compose_project():
     )
 
 
-@pytest.fixture(scope="session")
-def bolt(
-    bolt_yaml: dict[str, dict | str],
-) -> Bolt:
-    factory = BoltV1Factory()
-
-    bolt = factory.get_bolt(bolt_yaml)
-    if bolt:
-        return bolt
-
-    raise Exception("WTF")
-
-
 @pytest.mark.unit
 async def test_generate_docker_compose(
     request,
-    bolt: Bolt,
+    fixture_bolt_v1: Bolt,
     environment_with_docker_compose_adapter: tuple[Environment, DockerComposeInfrastructureAdapter],
     execution_parameters: ExecutionParameters,
 ):
     environment, docker_compose_adapter = environment_with_docker_compose_adapter
-    bolt_name = request.node.callspec.params.get("bolt_yaml").replace("-", "_")
+    bolt_name = fixture_bolt_v1.project.replace("-", "_")
     docker_compose_project = request.getfixturevalue(f"{bolt_name}_docker_compose_project")
 
     resource_providers, service_providers = await resolve_artifact_requirements(
-        docker_compose_adapter, environment, bolt
+        docker_compose_adapter, environment, fixture_bolt_v1
     )
 
     generated_docker_compose_project = docker_compose_adapter.generate_docker_compose_project_from_bolt(
         environment=environment,
-        bolt=bolt,
+        bolt=fixture_bolt_v1,
         execution_parameters=execution_parameters,
         resource_providers=resource_providers,
         service_providers=service_providers,

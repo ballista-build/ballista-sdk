@@ -27,10 +27,11 @@ artifacts:
           - postgres:
               database:
                 name: "testdatabase"
-                name_alias: "ALIASED_DATABASE"
-                host_alias: "RENAMED_HOST"
-                port_alias: "OTHER_PORT"
-                secure_alias: "RETITLED_SECURE"
+                alias:
+                  name: "ALIASED_DATABASE"
+                  host: "RENAMED_HOST"
+                  port: "OTHER_PORT"
+                  secure: "RETITLED_SECURE"
         secrets:
           - name: "secret-a"
             type: "string"

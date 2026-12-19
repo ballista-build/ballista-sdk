@@ -62,10 +62,11 @@ artifacts:
           - resource-provider:
               resource:
                 name: "mine"
-                name_alias: DIFFERENT_NAME
-                host_alias: DIFFERENT_HOST
-                port_alias: DIFFERENT_PORT
-                secure_alias: DIFFERENT_SECURE
+                alias:
+                  name: DIFFERENT_NAME
+                  host: DIFFERENT_HOST
+                  port: DIFFERENT_PORT
+                  secure: DIFFERENT_SECURE
     type:
       docker_image:
         image: "hello-world:latest"

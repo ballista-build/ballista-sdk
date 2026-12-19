@@ -1,3 +1,5 @@
+from unittest import mock
+
 import pytest
 
 from ballista_sdk.adapters import InfrastructureAdapter
@@ -5,16 +7,29 @@ from ballista_sdk.adapters.exceptions import ArtifactNotFound, ProvidedResourceN
 from ballista_sdk.adapters.infrastructure import (
     ArtifactReference,
     ResolvedProvidedResource,
+    pair_artifact_settings_with_values,
+    pair_resource_settings_with_values,
     transport_resource_provider,
 )
-from ballista_sdk.adapters.resources.transports import RESTResourceProviderTransport
-from ballista_sdk.api.v1 import Bolt, Environment, EnvironmentTier, ResourceRequirement, ServiceRequirement
+from ballista_sdk.adapters.primitives import BoundArtifactSetting, BoundResourceSetting
+from ballista_sdk.adapters.resources.transports import ResourceProviderTransport, RESTResourceProviderTransport
+from ballista_sdk.api.v1 import (
+    Bolt,
+    Environment,
+    EnvironmentTier,
+    ResourceAccess,
+    ResourceRequirement,
+    ResourceStatus,
+    SecretRequirement,
+    ServiceRequirement,
+    SettingDataType,
+)
 
 
 def test_get_development_environment(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
 ):
-    environment, infrastructure_adapter = environment_with_infrastructure_adapter
+    _, infrastructure_adapter = environment_with_infrastructure_adapter
     name = "local"
     title = "Local"
     local_environment = infrastructure_adapter.get_development_environment(name, title)
@@ -27,10 +42,12 @@ def test_get_development_environment(
 
 async def test_transport_resource_provider(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
-    resolved_provided_resource: ResolvedProvidedResource,
+    resolved_postgres_database_resource: ResolvedProvidedResource,
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    transport = await transport_resource_provider(infrastructure_adapter, environment, resolved_provided_resource)
+    transport = await transport_resource_provider(
+        infrastructure_adapter, environment, resolved_postgres_database_resource
+    )
 
     assert isinstance(transport, RESTResourceProviderTransport)
 
@@ -219,3 +236,175 @@ async def test_list_service_requirements(
         assert provided_service_reference.project_name in {"postgres"}
         assert provided_service_reference.artifact_name in {"server"}
         assert provided_service_reference.service_name in {"postgres"}
+
+
+@pytest.mark.unit
+async def test_pair_artifact_settings(fixture_bolt_v1: Bolt):
+    expected = {
+        "resource-provider": {
+            "dependent": [],
+            "resource": [
+                (
+                    BoundArtifactSetting(
+                        ArtifactReference("resource-provider", "resource", "1"),
+                        SecretRequirement(
+                            name="test-bool",
+                            description="Test bool and linked secret.",
+                            title="Test Bool",
+                            type=SettingDataType.BOOL,
+                        ),
+                    ),
+                    False,
+                )
+            ],
+        },
+        "simple": {
+            "api": [
+                (
+                    BoundArtifactSetting(
+                        ArtifactReference("simple", "api", "1"),
+                        SecretRequirement(name="secret-a", type=SettingDataType.STRING),
+                    ),
+                    "",
+                )
+            ]
+        },
+        "small-app": {"backend": [], "ui": []},
+    }.get(fixture_bolt_v1.project)
+
+    artifact_settings = {
+        artifact.name: await pair_artifact_settings_with_values(fixture_bolt_v1, artifact)
+        for artifact in fixture_bolt_v1.artifacts
+    }
+
+    assert artifact_settings == expected
+
+
+@pytest.mark.unit
+async def test_pair_resource_settings(
+    environment: Environment,
+    resolved_postgres_database_resource: ResolvedProvidedResource,
+    mock_resource_provider_transport: ResourceProviderTransport,
+    fixture_bolt_v1: Bolt,
+):
+    # Setup the transport mock
+    transport = mock_resource_provider_transport
+
+    transport.get_resource_status = mock.AsyncMock()
+
+    # Test provisioning
+    transport.get_resource_status.return_value = (ResourceStatus.NOT_FOUND, ResourceAccess.NONE, None)
+
+    if fixture_bolt_v1.project == "resource-provider":
+        artifact = fixture_bolt_v1.artifacts[1]
+        assert artifact.execution
+
+        requirement = artifact.execution.requires.resources[0]
+        resource = requirement.resource_instance
+
+        transport.provision_resource.return_value = (
+            ResourceAccess.OWNER,
+            {"name": "mine"},
+            {"username": "dependent-user-username", "password": "dependent-user-password"},
+        )
+
+        expected = {
+            "resource": [],
+            "dependent": [
+                (
+                    BoundResourceSetting(
+                        ArtifactReference("resource-provider", "dependent", "1"),
+                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource.configs[0],
+                        resource,
+                        "DIFFERENT_NAME",
+                    ),
+                    "mine",
+                ),
+                (
+                    BoundResourceSetting(
+                        ArtifactReference("resource-provider", "dependent", "1"),
+                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource.secrets[0],
+                        resource,
+                    ),
+                    "dependent-user-username",
+                ),
+                (
+                    BoundResourceSetting(
+                        ArtifactReference("resource-provider", "dependent", "1"),
+                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource.secrets[1],
+                        resource,
+                    ),
+                    "dependent-user-password",
+                ),
+            ],
+        }
+    elif fixture_bolt_v1.project == "simple":
+        artifact = fixture_bolt_v1.artifacts[0]
+        assert artifact.execution
+
+        requirement = artifact.execution.requires.resources[0]
+        resource = requirement.resource_instance
+
+        transport.provision_resource.return_value = (
+            ResourceAccess.OWNER,
+            {"name": "testdatabase"},
+            {"username": "api-user-username", "password": "api-user-password"},
+        )
+
+        expected = {
+            "api": [
+                (
+                    BoundResourceSetting(
+                        ArtifactReference("simple", "api", "1"),
+                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource.configs[0],
+                        resource,
+                        "ALIASED_DATABASE",
+                    ),
+                    "testdatabase",
+                ),
+                (
+                    BoundResourceSetting(
+                        ArtifactReference("simple", "api", "1"),
+                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource.secrets[0],
+                        resource,
+                    ),
+                    "api-user-username",
+                ),
+                (
+                    BoundResourceSetting(
+                        ArtifactReference("simple", "api", "1"),
+                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource.secrets[1],
+                        resource,
+                    ),
+                    "api-user-password",
+                ),
+            ]
+        }
+    elif fixture_bolt_v1.project == "small-app":
+        expected = {"backend": [], "ui": []}
+    else:
+        expected = {}
+
+    resource_settings: dict[str, list] = {}
+    for artifact in fixture_bolt_v1.artifacts:
+        assert artifact.execution
+
+        resource_settings.setdefault(artifact.name, [])
+        for resource_requirement in artifact.execution.requires.resources:
+            resource_settings[artifact.name].extend(
+                await pair_resource_settings_with_values(
+                    transport,
+                    environment,
+                    ArtifactReference(fixture_bolt_v1.project, artifact.name, fixture_bolt_v1.version),
+                    resolved_postgres_database_resource,
+                    resource_requirement,
+                )
+            )
+
+    assert resource_settings == expected

@@ -22,7 +22,11 @@ from .environments import (
     get_environment_apiclient,
     get_environment_config,
 )
-from .generation import generate_artifact_settings_refname, generate_resource_settings_refname
+from .generation import envvarize, generate_artifact_settings_refname
+
+
+def _setting_key(bound_setting: BoundSetting) -> str:
+    return envvarize(*bound_setting.names)
 
 
 @dataclass
@@ -60,18 +64,7 @@ class BaseKubernetesAPISettingsAdapter[SettingKind](
         environment_config: KubernetesEnvironmentConfig,
         bound_setting: BoundSetting,
     ) -> client.V1ObjectMeta:
-        if bound_setting.artifact:
-            namespace = _get_reference_kubernetes_namespace(environment, environment_config, bound_setting.artifact)
-            name = generate_artifact_settings_refname(bound_setting.artifact)
-
-        elif bound_setting.provided_resource:
-            namespace = _get_reference_kubernetes_namespace(
-                environment, environment_config, bound_setting.provided_resource
-            )
-            name = generate_resource_settings_refname(bound_setting.provided_resource)
-
-        else:
-            raise ValueError()
+        namespace, name = self._get_bound_setting_names(environment, environment_config, bound_setting)
 
         return client.V1ObjectMeta(labels={}, name=name, namespace=namespace)
 
@@ -81,16 +74,9 @@ class BaseKubernetesAPISettingsAdapter[SettingKind](
         environment_config: KubernetesEnvironmentConfig,
         bound_setting: BoundSetting,
     ) -> tuple[str, str]:
-        if bound_setting.artifact:
-            return _get_reference_kubernetes_namespace(
-                environment, environment_config, bound_setting.artifact
-            ), generate_artifact_settings_refname(bound_setting.artifact)
-        elif bound_setting.provided_resource:
-            return _get_reference_kubernetes_namespace(
-                environment, environment_config, bound_setting.provided_resource
-            ), generate_resource_settings_refname(bound_setting.provided_resource)
-        else:
-            raise ValueError()
+        return _get_reference_kubernetes_namespace(
+            environment, environment_config, bound_setting.artifact_ref
+        ), generate_artifact_settings_refname(bound_setting.artifact_ref)
 
     def _delete_object(self, environment: KubernetesAPIEnvironment, namespace: str, ref_name: str):
         cache_key = (environment, namespace, ref_name)
@@ -262,7 +248,7 @@ class KubernetesAPIConfigsAdapter(BaseKubernetesAPISettingsAdapter[client.V1Conf
         raise ValueError()
 
     def _set_object_value(self, obj: client.V1ConfigMap, bound_setting: BoundSetting, value: SettingValue):
-        setting_key = bound_setting.alias or bound_setting.setting.name
+        setting_key = _setting_key(bound_setting)
 
         if bound_setting.setting.type == SettingDataType.BYTES:
             # Bytes go into binary_data as a base64 encoded string.
@@ -278,7 +264,7 @@ class KubernetesAPIConfigsAdapter(BaseKubernetesAPISettingsAdapter[client.V1Conf
             obj.data[setting_key] = encoded_value
 
     def _delete_object_value(self, obj: client.V1ConfigMap, bound_setting: BoundSetting):
-        setting_key = bound_setting.alias or bound_setting.setting.name
+        setting_key = _setting_key(bound_setting)
 
         if bound_setting.setting.type == SettingDataType.BYTES:
             if obj.binary_data and setting_key in obj.binary_data:
@@ -339,7 +325,7 @@ class KubernetesAPISecretsAdapter(BaseKubernetesAPISettingsAdapter[client.V1Secr
         self._loaded.pop((environment, namespace, ref_name), None)
 
     def _get_object_value(self, obj: client.V1Secret, bound_setting: BoundSetting) -> SettingValue:
-        setting_key = bound_setting.alias or bound_setting.setting.name
+        setting_key = _setting_key(bound_setting)
 
         if obj.data and (value := obj.data.get(setting_key)):
             bytes_value = base64.b64decode(value)
@@ -363,12 +349,12 @@ class KubernetesAPISecretsAdapter(BaseKubernetesAPISettingsAdapter[client.V1Secr
     def _set_object_value(self, obj: client.V1Secret, bound_setting: BoundSetting, value: SettingValue):
         bytes_value = cast(bytes, value) if bound_setting.setting.type == SettingDataType.BYTES else str(value).encode()
 
-        setting_key = bound_setting.alias or bound_setting.setting.name
+        setting_key = _setting_key(bound_setting)
         obj.data = obj.data or {}
         obj.data[setting_key] = base64.b64encode(bytes_value).decode()
 
     def _delete_object_value(self, obj: client.V1Secret, bound_setting: BoundSetting):
-        setting_key = bound_setting.alias or bound_setting.setting.name
+        setting_key = _setting_key(bound_setting)
         if obj.data and setting_key in obj.data:
             del obj.data[setting_key]
 
