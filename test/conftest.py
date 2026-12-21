@@ -1,7 +1,10 @@
+from collections.abc import Callable
+
 import pytest
 import yaml
 
-from ballista_sdk.adapters.infrastructure import ArtifactReference, ResolvedProvidedResource
+from ballista_sdk.adapters.infrastructure import ArtifactReference
+from ballista_sdk.adapters.resources.transports import ResourceProviderTransport
 from ballista_sdk.api.v1 import (
     ArtifactTypeRequirement,
     Bolt,
@@ -15,6 +18,7 @@ from ballista_sdk.api.v1 import (
     ScalingExecutionParameters,
     VolumeExecutionParameters,
 )
+from ballista_sdk.bolts.v1 import BoltV1Factory
 
 
 @pytest.fixture(scope="session")
@@ -27,27 +31,26 @@ def docker_image_artifact_type_need() -> ArtifactTypeRequirement:
     return ArtifactTypeRequirement.model_validate({"docker_image": {"image": "hello-world:latest"}})
 
 
+@pytest.fixture(scope="session")
+def fixture_bolts() -> Callable[[str], Bolt]:
+    def _inner(name: str) -> Bolt:
+        with open(f"test/fixtures/bolts/{name}.yaml") as f:
+            bolt_yaml = yaml.safe_load(f)
+
+        factory = BoltV1Factory()
+        return factory.get_bolt(bolt_yaml)
+
+    return _inner
+
+
 @pytest.fixture(scope="session", params=["simple", "small-app", "resource-provider"])
-def bolt_yaml(request) -> dict[str, str | dict]:
-    with open(f"test/fixtures/bolts/{request.param}.yaml") as f:
-        return yaml.safe_load(f)
+def fixture_bolt_v1(request, fixture_bolts: Callable[[str], Bolt]) -> Bolt:
+    return fixture_bolts(request.param)
 
 
 @pytest.fixture(scope="session")
-def artifact_reference() -> ArtifactReference:
+def artifact_ref() -> ArtifactReference:
     return ArtifactReference(project_name="simple", artifact_name="api", version="1")
-
-
-@pytest.fixture(scope="session")
-def resolved_provided_resource(postgres_bolt: Bolt) -> ResolvedProvidedResource:
-    artifact = postgres_bolt.artifacts[1]
-
-    return ResolvedProvidedResource(
-        artifact.execution.provides.resources[0],
-        ArtifactReference(
-            project_name=postgres_bolt.project, artifact_name=artifact.name, version=postgres_bolt.version
-        ),
-    )
 
 
 @pytest.fixture(scope="session")

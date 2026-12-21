@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterable
 from dataclasses import dataclass, field
 
 import pytest
@@ -56,7 +57,7 @@ class MockResourceProvider(ResourceProvider):
         page_size: int,
         resource: ResourceInstance | None = None,
         minimum_access: ResourceAccess = ResourceAccess.NONE,
-    ):
+    ) -> AsyncIterable[tuple[ResourceInstance, ResourceStatus, ResourceAccess, str | None]]:
         for (environment_name, artifact_project_name, artifact_name), (status, access) in self._resources.items():
             if (
                 environment_name == environment.name
@@ -113,9 +114,9 @@ class MockResourceProvider(ResourceProvider):
         self._resources[key] = (ResourceStatus.DESTROYING, access)
 
     def _shim_finish_provision(
-        self, environment: Environment, artifact_reference: ArtifactReference, resource: ResourceInstance
+        self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
     ):
-        key = self._get_key(environment, artifact_reference, resource)
+        key = self._get_key(environment, artifact_ref, resource)
         if not (found_resource := self._resources.get(key)):
             return
 
@@ -124,9 +125,9 @@ class MockResourceProvider(ResourceProvider):
             self._resources[key] = (ResourceStatus.AVAILABLE, access)
 
     def _shim_finish_destroy(
-        self, environment: Environment, artifact_reference: ArtifactReference, resource: ResourceInstance
+        self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
     ):
-        key = self._get_key(environment, artifact_reference, resource)
+        key = self._get_key(environment, artifact_ref, resource)
         if not (found_resource := self._resources.get(key)):
             return
 
@@ -145,125 +146,115 @@ def test_resource_provider() -> ResourceProvider[ResourceInstance]:
 
 
 async def test_resource_provision(
-    artifact_reference: ArtifactReference,
+    artifact_ref: ArtifactReference,
     resource: ResourceInstance,
     environment: Environment,
     test_resource_provider: MockResourceProvider,
 ):
     # Doesn't exist yet; status should be NOT_FOUND and access should be NONE
-    status, access, message = await test_resource_provider.get_resource_status(
-        environment, artifact_reference, resource
-    )
+    status, access, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
     assert status == ResourceStatus.NOT_FOUND, "Resource status before provision should be NOT_FOUND"
     assert access == ResourceAccess.NONE, "Resource access before provision should be NONE"
 
     # Should not appear in the list of resources for an Artifact
-    resources = test_resource_provider.list_resources(environment, artifact_reference, page_number=1, page_size=10)
-    async for entry in resources:
-        assert False
+    resources = [
+        r async for r in test_resource_provider.list_resources(environment, artifact_ref, page_number=1, page_size=10)
+    ]
+    assert len(resources) == 0, "No resources for artifact should exist"
 
     # Provision resource
-    provisioned_access, _, _ = await test_resource_provider.provision_resource(
-        environment, artifact_reference, resource
-    )
+    provisioned_access, _, _ = await test_resource_provider.provision_resource(environment, artifact_ref, resource)
     assert provisioned_access in _VALID_RESOURCE_ACCESS, "Provisioned resource access should not be NONE"
 
     # Resource status should be PROVISIONING and access should not be NONE
-    status, access, message = await test_resource_provider.get_resource_status(
-        environment, artifact_reference, resource
-    )
+    status, access, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
     assert status == ResourceStatus.PROVISIONING, "Resource status immediately after provision should be PROVISIONING"
     assert access in _VALID_RESOURCE_ACCESS, "Resource access immediately after provision should not be NONE"
     assert access == provisioned_access, "Resource accesss immediately after provision should match provisioned access"
 
     # sneaky; finish provisioning
     # TODO: This shouldn't be needed because this test should properly async calls to check statuses
-    test_resource_provider._shim_finish_provision(environment, artifact_reference, resource)
+    test_resource_provider._shim_finish_provision(environment, artifact_ref, resource)
 
     # Resource status should be AVAILABLE
-    status, access, status_message = await test_resource_provider.get_resource_status(
-        environment, artifact_reference, resource
-    )
+    status, access, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
     assert status == ResourceStatus.AVAILABLE, "Resource status after provision not AVAILABLE"
     assert access in _VALID_RESOURCE_ACCESS, "Resource status after provision is NONE"
     assert access == provisioned_access, "Resource status after provision doesn't match provisioned access"
 
     # Resource should be in the list once
-    resources = test_resource_provider.list_resources(
-        environment, artifact_reference, page_number=1, page_size=10, resource=resource
-    )
-    list_match_count = len([r async for r in resources])
+    resources = [
+        r
+        async for r in test_resource_provider.list_resources(
+            environment, artifact_ref, page_number=1, page_size=10, resource=resource
+        )
+    ]
+    list_match_count = len(resources)
     assert list_match_count < 2, "Resource listed more than once"
     assert list_match_count > 0, "Resource not listed"
 
     # Attempting to provision again errors
     with pytest.raises(ResourceAlreadyExists):
-        await test_resource_provider.provision_resource(environment, artifact_reference, resource)
+        await test_resource_provider.provision_resource(environment, artifact_ref, resource)
 
 
 async def test_list_resources(
-    artifact_reference: ArtifactReference,
+    artifact_ref: ArtifactReference,
     resource: ResourceInstance,
     environment: Environment,
     test_resource_provider: MockResourceProvider,
 ):
-    resources = test_resource_provider.list_resources(environment, artifact_reference, page_number=1, page_size=10)
+    resources = test_resource_provider.list_resources(environment, artifact_ref, page_number=1, page_size=10)
     orig_list_count = len([r async for r in resources])
 
-    await test_resource_provider.provision_resource(environment, artifact_reference, resource)
-    resources = test_resource_provider.list_resources(environment, artifact_reference, page_number=1, page_size=10)
+    await test_resource_provider.provision_resource(environment, artifact_ref, resource)
+    resources = test_resource_provider.list_resources(environment, artifact_ref, page_number=1, page_size=10)
     assert len([r async for r in resources]) > orig_list_count, "Resource not in list after provision"
 
 
 async def test_resource_update(
-    artifact_reference: ArtifactReference,
+    artifact_ref: ArtifactReference,
     resource: ResourceInstance,
     environment: Environment,
     test_resource_provider: MockResourceProvider,
 ):
     # Doesn't exist, can't update
     with pytest.raises(ResourceNotFound):
-        await test_resource_provider.update_resource(environment, artifact_reference, resource)
+        await test_resource_provider.update_resource(environment, artifact_ref, resource)
 
-    await test_resource_provider.provision_resource(environment, artifact_reference, resource)
-    test_resource_provider._shim_finish_provision(environment, artifact_reference, resource)
+    await test_resource_provider.provision_resource(environment, artifact_ref, resource)
+    test_resource_provider._shim_finish_provision(environment, artifact_ref, resource)
 
-    await test_resource_provider.update_resource(environment, artifact_reference, resource)
+    await test_resource_provider.update_resource(environment, artifact_ref, resource)
 
 
 async def test_resource_destroy(
-    artifact_reference: ArtifactReference,
+    artifact_ref: ArtifactReference,
     resource: ResourceInstance,
     environment: Environment,
     test_resource_provider: MockResourceProvider,
 ):
     with pytest.raises(ResourceNotFound):
-        await test_resource_provider.destroy_resource(environment, artifact_reference, resource)
+        await test_resource_provider.destroy_resource(environment, artifact_ref, resource)
 
-    provisioned_access, _, _ = await test_resource_provider.provision_resource(
-        environment, artifact_reference, resource
-    )
-    await test_resource_provider.destroy_resource(environment, artifact_reference, resource)
+    provisioned_access, _, _ = await test_resource_provider.provision_resource(environment, artifact_ref, resource)
+    await test_resource_provider.destroy_resource(environment, artifact_ref, resource)
 
     # While resource is being destroyed, status should be DESTROYING and access should not be NONE
-    status, access, message = await test_resource_provider.get_resource_status(
-        environment, artifact_reference, resource
-    )
+    status, access, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
     assert status == ResourceStatus.DESTROYING, "Resource status immediately after destroy should be DESTROYING"
     assert access in _VALID_RESOURCE_ACCESS, "Resource access immediately after destroy should not be NONE"
     assert access == provisioned_access, "Resource access immediately after destroy should match provisioned access"
 
     # sneaky; finish destroying
-    test_resource_provider._shim_finish_destroy(environment, artifact_reference, resource)
+    test_resource_provider._shim_finish_destroy(environment, artifact_ref, resource)
 
     # After destruction, status should be NOT_FOUND and access should be NONE
-    status, access, status_message = await test_resource_provider.get_resource_status(
-        environment, artifact_reference, resource
-    )
+    status, access, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
     assert status == ResourceStatus.NOT_FOUND, "Resource status after destroy should be NOT_FOUND"
     assert access == ResourceAccess.NONE, "Resource access after destroy should be NONE"
 
-    resource_list = test_resource_provider.list_resources(environment, artifact_reference, page_number=1, page_size=10)
+    resource_list = test_resource_provider.list_resources(environment, artifact_ref, page_number=1, page_size=10)
     async for list_resource, _, _, _ in resource_list:
         assert list_resource != resource
 

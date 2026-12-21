@@ -2,7 +2,7 @@ from typing import Protocol
 
 from ballista_sdk.api.v1 import Environment, SettingDataType, SettingValue
 
-from .primitives import BoundSetting
+from .primitives import BoundArtifactSetting, BoundResourceSetting, BoundSetting
 
 
 class SettingsOperation[E: Environment = Environment](Protocol):

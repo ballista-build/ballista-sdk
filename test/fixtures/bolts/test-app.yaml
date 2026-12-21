@@ -1,0 +1,16 @@
+artifacts:
+  - name: api
+    execution:
+      requires:
+        resources:
+          - postgres:
+              database:
+                name: mine
+        services:
+          - postgres:
+              server: postgres
+    type:
+      docker_image:
+        image: hello-world:latest
+project: test-app
+version: 1.0.0

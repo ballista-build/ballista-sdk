@@ -11,20 +11,6 @@ from ballista_sdk.api.v1 import (
     EnvironmentTier,
     ExecutionParameters,
 )
-from ballista_sdk.bolts.v1 import BoltV1Factory
-
-
-@pytest.fixture(scope="session")
-def bolt(
-    bolt_yaml: dict[str, dict | str],
-) -> Bolt:
-    factory = BoltV1Factory()
-
-    bolt = factory.get_bolt(bolt_yaml)
-    if bolt:
-        return bolt
-
-    raise Exception("WTF")
 
 
 @pytest.fixture(scope="session")
@@ -41,7 +27,7 @@ def simple_bolt_resources():
                 "kind": "Deployment",
                 "metadata": {
                     "annotations": {
-                        "ballista.build/artifact-json": '{"name":"api","execution":{"provides":{"healthchecks":{"alive":{"http":{"service":"http","path":"/healthz"}},"ready":{"http":{"service":"http","path":"/healthz"}},"started":{"http":{"service":"http","path":"/healthz"}}},"services":[{"name":"http","http":80}]},"requires":{"configs":[{"name":"option-a","type":"string"}],"resources":[{"postgres":{"database":{"name":"testdatabase","name_alias":"ALIASED_DATABASE","host_alias":"RENAMED_HOST","port_alias":"OTHER_PORT","secure_alias":"RETITLED_SECURE"}}}],"secrets":[{"name":"secret-a","type":"string"}],"volumes":[{"name":"volume-a","title":"Volume A","capacity":0.01,"path":"/var/volume-a","persistent":true}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
+                        "ballista.build/artifact-json": '{"name":"api","execution":{"provides":{"healthchecks":{"alive":{"http":{"service":"http","path":"/healthz"}},"ready":{"http":{"service":"http","path":"/healthz"}},"started":{"http":{"service":"http","path":"/healthz"}}},"services":[{"name":"http","http":80}]},"requires":{"configs":[{"name":"option-a","type":"string"}],"resources":[{"postgres":{"database":{"alias":{"name":"ALIASED_DATABASE","host":"RENAMED_HOST","port":"OTHER_PORT","use_tls":"RETITLED_USE_TLS"},"name":"testdatabase"}}}],"secrets":[{"name":"secret-a","type":"string"}],"volumes":[{"name":"volume-a","title":"Volume A","capacity":0.01,"path":"/var/volume-a","persistent":true}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
                     },
                     "labels": {
                         "app.kubernetes.io/instance": "api-1",
@@ -90,11 +76,11 @@ def simple_bolt_resources():
                                             "value": "postgres-server-postgres.test.svc.cluster.local",
                                         },
                                         {"name": "OTHER_PORT", "value": "5432"},
-                                        {"name": "RETITLED_SECURE", "value": "false"},
-                                        {"name": "HTTP_SERVICE_PORT", "value": "80"},
+                                        {"name": "RETITLED_USE_TLS", "value": "false"},
                                         {"name": "HTTP_SERVICE_HOST", "value": "test.ballista.build"},
-                                        {"name": "HTTP_SERVICE_SECURE", "value": "false"},
-                                        {"name": "HTTP_SERVICE_PATH", "value": "/"},
+                                        {"name": "HTTP_SERVICE_PATH", "value": ""},
+                                        {"name": "HTTP_SERVICE_PORT", "value": "80"},
+                                        {"name": "HTTP_SERVICE_USE_TLS", "value": "false"},
                                     ],
                                     "envFrom": [
                                         # Service configs are always first
@@ -273,10 +259,10 @@ def small_app_bolt_resources():
                             "containers": [
                                 {
                                     "env": [
-                                        {"name": "API_SERVICE_PORT", "value": "8000"},
                                         {"name": "API_SERVICE_HOST", "value": "test.ballista.build"},
-                                        {"name": "API_SERVICE_SECURE", "value": "false"},
-                                        {"name": "API_SERVICE_PATH", "value": "/"},
+                                        {"name": "API_SERVICE_PATH", "value": ""},
+                                        {"name": "API_SERVICE_PORT", "value": "8000"},
+                                        {"name": "API_SERVICE_USE_TLS", "value": "false"},
                                     ],
                                     "image": "hello-world:latest",
                                     "name": "backend",
@@ -363,7 +349,7 @@ def small_app_bolt_resources():
                 "kind": "Deployment",
                 "metadata": {
                     "annotations": {
-                        "ballista.build/artifact-json": '{"name":"ui","execution":{"provides":{"services":[{"name":"http","http":80}]},"requires":{"services":[{"small-app":{"backend":{"api":{"host_alias":"ALIASED_HOST","port_alias":"ALIASED_PORT","secure_alias":"ALIASED_SECURE"}}}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
+                        "ballista.build/artifact-json": '{"name":"ui","execution":{"provides":{"services":[{"name":"http","http":80}]},"requires":{"services":[{"small-app":{"backend":{"api":{"alias":{"host":"ALIASED_HOST","path":"ALIASED_PATH","port":"ALIASED_PORT","use_tls":"ALIASED_USE_TLS"}}}}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
                     },
                     "labels": {
                         "app.kubernetes.io/instance": "ui-1.2.3",
@@ -408,12 +394,13 @@ def small_app_bolt_resources():
                                 {
                                     "env": [
                                         {"name": "ALIASED_HOST", "value": "api"},
+                                        {"name": "ALIASED_PATH", "value": ""},
                                         {"name": "ALIASED_PORT", "value": "8000"},
-                                        {"name": "ALIASED_SECURE", "value": "false"},
-                                        {"name": "HTTP_SERVICE_PORT", "value": "80"},
+                                        {"name": "ALIASED_USE_TLS", "value": "false"},
                                         {"name": "HTTP_SERVICE_HOST", "value": "test.ballista.build"},
-                                        {"name": "HTTP_SERVICE_SECURE", "value": "false"},
-                                        {"name": "HTTP_SERVICE_PATH", "value": "/"},
+                                        {"name": "HTTP_SERVICE_PATH", "value": ""},
+                                        {"name": "HTTP_SERVICE_PORT", "value": "80"},
+                                        {"name": "HTTP_SERVICE_USE_TLS", "value": "false"},
                                     ],
                                     "image": "hello-world:latest",
                                     "name": "ui",
@@ -504,7 +491,7 @@ def resource_provider_bolt_resources():
                 "kind": "Deployment",
                 "metadata": {
                     "annotations": {
-                        "ballista.build/artifact-json": '{"name":"dependent","execution":{"requires":{"resources":[{"resource-provider":{"resource":{"name":"mine","name_alias":"DIFFERENT_NAME","host_alias":"DIFFERENT_HOST","port_alias":"DIFFERENT_PORT","secure_alias":"DIFFERENT_SECURE"}}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
+                        "ballista.build/artifact-json": '{"name":"dependent","execution":{"requires":{"resources":[{"resource-provider":{"resource":{"alias":{"name":"DIFFERENT_NAME","host":"DIFFERENT_HOST","port":"DIFFERENT_PORT","use_tls":"DIFFERENT_USE_TLS"},"name":"mine"}}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
                     },
                     "labels": {
                         "app.kubernetes.io/instance": "dependent-1",
@@ -553,7 +540,7 @@ def resource_provider_bolt_resources():
                                             "value": "postgres-server-postgres.test.svc.cluster.local",
                                         },
                                         {"name": "DIFFERENT_PORT", "value": "5432"},
-                                        {"name": "DIFFERENT_SECURE", "value": "false"},
+                                        {"name": "DIFFERENT_USE_TLS", "value": "false"},
                                     ],
                                     "envFrom": [
                                         {
@@ -641,14 +628,14 @@ def resource_provider_bolt_resources():
                                             "value": "postgres-server-postgres.test.svc.cluster.local",
                                         },
                                         {"name": "POSTGRES_SERVER_POSTGRES_PORT", "value": "5432"},
-                                        {"name": "POSTGRES_SERVER_POSTGRES_SECURE", "value": "false"},
-                                        {"name": "REST_SERVICE_PORT", "value": "8000"},
+                                        {"name": "POSTGRES_SERVER_POSTGRES_USE_TLS", "value": "false"},
                                         {
                                             "name": "REST_SERVICE_HOST",
                                             "value": "test.ballista.build",
                                         },
-                                        {"name": "REST_SERVICE_SECURE", "value": "false"},
-                                        {"name": "REST_SERVICE_PATH", "value": "/"},
+                                        {"name": "REST_SERVICE_PATH", "value": ""},
+                                        {"name": "REST_SERVICE_PORT", "value": "8000"},
+                                        {"name": "REST_SERVICE_USE_TLS", "value": "false"},
                                     ],
                                     "envFrom": [
                                         {"configMapRef": {"name": "resource-provider-resource", "optional": True}},
@@ -742,24 +729,24 @@ def resource_provider_bolt_resources():
 @pytest.mark.integration
 async def test_generate_resources(
     request,
-    bolt: Bolt,
+    fixture_bolt_v1: Bolt,
     environment_config: KubernetesEnvironmentConfig,
     environment_with_kubernetes_api_adapter: tuple[KubernetesAPIEnvironment, KubernetesAPIInfrastructureAdapter],
     execution_parameters: ExecutionParameters,
 ):
     environment, kubernetes_api_adapter = environment_with_kubernetes_api_adapter
 
-    bolt_name = request.node.callspec.params.get("bolt_yaml").replace("-", "_")
+    bolt_name = fixture_bolt_v1.project.replace("-", "_")
     expected_bolt_resources: tuple[list[KubernetesResource], dict[str, list[KubernetesResource]]] = (
         request.getfixturevalue(f"{bolt_name}_bolt_resources")
     )
 
     resource_providers, service_providers = await resolve_artifact_requirements(
-        kubernetes_api_adapter, environment, bolt
+        kubernetes_api_adapter, environment, fixture_bolt_v1
     )
 
     bolt_resources = kubernetes_api_adapter.generate_bolt_resources(
-        bolt=bolt,
+        bolt=fixture_bolt_v1,
         environment=environment,
         environment_config=environment_config,
         execution_parameters=execution_parameters,
@@ -771,15 +758,15 @@ async def test_generate_resources(
 
 @pytest.mark.integration
 async def test_get_execution_parameters(
-    bolt: Bolt,
+    fixture_bolt_v1: Bolt,
     environment_with_kubernetes_api_adapter: tuple[KubernetesAPIEnvironment, KubernetesAPIInfrastructureAdapter],
 ):
     environment, kubernetes_api_adapter = environment_with_kubernetes_api_adapter
 
-    execution_parameters = await kubernetes_api_adapter.get_execution_parameters(environment, bolt)
+    execution_parameters = await kubernetes_api_adapter.get_execution_parameters(environment, fixture_bolt_v1)
 
     expected_execution_parameters = ExecutionParameters.model_validate(
-        {"environments": {"test": {"external_service": {"host": "ballista.build", "secure": True}}}}
+        {"environments": {"test": {"external_service": {"host": "ballista.build", "use_tls": True}}}}
     )
 
     assert execution_parameters.model_dump() == expected_execution_parameters.model_dump()

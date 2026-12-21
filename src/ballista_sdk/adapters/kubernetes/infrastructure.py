@@ -25,6 +25,7 @@ from ballista_sdk.adapters.primitives import (
     ProvidedServiceReference,
     ResolvedProvidedResource,
     ResolvedProvidedService,
+    ServiceLocation,
 )
 from ballista_sdk.adapters.resources.transports import (
     ResourceProviderTransport,
@@ -285,8 +286,8 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if not deployment.metadata or not deployment.metadata.labels:
                 continue
 
-            artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
-            if not artifact_reference:
+            artifact_ref = _get_artifact_reference_from_metadata(deployment.metadata)
+            if not artifact_ref:
                 continue
 
             if buildable is not None:
@@ -294,7 +295,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if executable is not None:
                 pass
 
-            artifacts.append(artifact_reference)
+            artifacts.append(artifact_ref)
 
         return artifacts
 
@@ -307,7 +308,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         *,
         project_names: Collection[str] | None = None,
     ) -> list[BoltReference]:
-        bolts = set()
+        bolt_refs = set()
 
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
@@ -331,10 +332,9 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if not project_name or not version:
                 continue
 
-            bolt = BoltReference(project_name=project_name, version=version)
-            bolts.add(bolt)
+            bolt_refs.add(BoltReference(project_name=project_name, version=version))
 
-        return list(bolts)
+        return list(bolt_refs)
 
     async def list_environments(self) -> list[KubernetesAPIEnvironment]:
         environments = []
@@ -383,7 +383,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
     async def list_projects(
         self, environment: KubernetesAPIEnvironment, *, project_names: Collection[str] | None = None
     ) -> list[ProjectReference]:
-        projects: set[ProjectReference] = set()
+        project_refs: set[ProjectReference] = set()
 
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
@@ -409,9 +409,9 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if not project_name:
                 continue
 
-            projects.add(ProjectReference(project_name=project_name))
+            project_refs.add(ProjectReference(project_name=project_name))
 
-        return list(projects)
+        return list(project_refs)
 
     async def list_provided_resources(
         self,
@@ -444,10 +444,10 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
                 continue
 
-            artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
+            artifact_ref = _get_artifact_reference_from_metadata(deployment.metadata)
             # We need to decode the entire Artifact JSON to get the ProvidedResources YIKES
             annotation = deployment.metadata.annotations.get(primitives.METADATA_ANNOTATION_ARTIFACT)
-            if not artifact_reference or not annotation:
+            if not artifact_ref or not annotation:
                 continue
 
             try:
@@ -458,9 +458,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
                 for provided_resource in artifact.execution.provides.resources:
                     if not resource_names or provided_resource.name in resource_names:
                         provided_resources.append(
-                            ResolvedProvidedResource(
-                                provided_resource=provided_resource, artifact_reference=artifact_reference
-                            )
+                            ResolvedProvidedResource(artifact_ref=artifact_ref, provided_resource=provided_resource)
                         )
             except ValidationError:
                 pass
@@ -512,33 +510,36 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if not service.metadata or not service.metadata.labels or not service.metadata.annotations:
                 continue
 
-            artifact_reference = _get_artifact_reference_from_metadata(service.metadata)
+            artifact_ref = _get_artifact_reference_from_metadata(service.metadata)
             annotation = service.metadata.annotations.get(primitives.METADATA_ANNOTATION_SERVICE)
-            if not artifact_reference or not annotation:
+            if not artifact_ref or not annotation:
                 continue
 
             try:
                 provided_service = ProvidedService.model_validate_json(annotation)
+                path = provided_service.service_path
+                port = provided_service.service_port
+                use_tls = provided_service.use_tls
                 if execution_parameters:
                     service_params = execution_parameters.external_service_params_by_name(
-                        environment.name,
-                        artifact_reference.project_name,
-                        artifact_reference.artifact_name,
-                        provided_service.name,
+                        environment.name, artifact_ref.project_name, artifact_ref.artifact_name, provided_service.name
                     )
                     if not service_params.host:
                         continue
 
                     host = service_params.host
+                    path = service_params.path or path
+                    port = service_params.port or port
+                    use_tls = service_params.use_tls or use_tls
 
                 else:
                     host = f"{service.metadata.name}.{service.metadata.namespace}.svc.cluster.local"
 
                 provided_services.append(
                     ResolvedProvidedService(
+                        artifact_ref=artifact_ref,
                         provided_service=provided_service,
-                        artifact_reference=artifact_reference,
-                        host=host,
+                        location=ServiceLocation(host, path, port, use_tls),
                     )
                 )
             except ValidationError:
@@ -577,9 +578,9 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
                 continue
 
-            artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
+            artifact_ref = _get_artifact_reference_from_metadata(deployment.metadata)
             annotation = deployment.metadata.annotations.get(primitives.METADATA_ANNOTATION_ARTIFACT)
-            if not artifact_reference or not annotation:
+            if not artifact_ref or not annotation:
                 continue
 
             try:
@@ -596,7 +597,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
                     resources_required.append(
                         (
-                            artifact_reference,
+                            artifact_ref,
                             ProvidedResourceReference(
                                 project_name=resource_requirement.project_name,
                                 resource_name=resource_requirement.resource_name,
@@ -641,9 +642,9 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if not deployment.metadata or not deployment.metadata.labels or not deployment.metadata.annotations:
                 continue
 
-            artifact_reference = _get_artifact_reference_from_metadata(deployment.metadata)
+            artifact_ref = _get_artifact_reference_from_metadata(deployment.metadata)
             annotation = deployment.metadata.annotations.get(primitives.METADATA_ANNOTATION_ARTIFACT)
-            if not artifact_reference or not annotation:
+            if not artifact_ref or not annotation:
                 continue
 
             try:
@@ -666,7 +667,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
                     services_required.append(
                         (
-                            artifact_reference,
+                            artifact_ref,
                             ProvidedServiceReference(
                                 project_name=service_requirement.project_name,
                                 artifact_name=service_requirement.artifact_name,
@@ -680,14 +681,14 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         return services_required
 
     async def resolve_artifact_reference(
-        self, environment: KubernetesAPIEnvironment, artifact_reference: ArtifactReference
+        self, environment: KubernetesAPIEnvironment, artifact_ref: ArtifactReference
     ) -> Artifact:
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
             f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
-            f"{primitives.METADATA_LABEL_APP_PART_OF}={artifact_reference.project_name}",
-            f"{primitives.METADATA_LABEL_APP_NAME}={artifact_reference.artifact_name}",
-            f"{primitives.METADATA_LABEL_APP_VERSION}={artifact_reference.version}",
+            f"{primitives.METADATA_LABEL_APP_PART_OF}={artifact_ref.project_name}",
+            f"{primitives.METADATA_LABEL_APP_NAME}={artifact_ref.artifact_name}",
+            f"{primitives.METADATA_LABEL_APP_VERSION}={artifact_ref.version}",
         ]
 
         api_client = await self._get_api_client(environment)
@@ -705,17 +706,15 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             try:
                 artifact = Artifact.model_validate_json(annotation)
 
-                if artifact.name == artifact_reference.artifact_name:
+                if artifact.name == artifact_ref.artifact_name:
                     return artifact
 
             except ValidationError:
                 pass
 
-        raise ArtifactNotFound(artifact_reference)
+        raise ArtifactNotFound(artifact_ref)
 
-    async def resolve_bolt_reference(
-        self, environment: KubernetesAPIEnvironment, bolt_reference: BoltReference
-    ) -> Bolt:
+    async def resolve_bolt_reference(self, environment: KubernetesAPIEnvironment, bolt_ref: BoltReference) -> Bolt:
         # Because we currently stripe a Bolt's Artifacts across multiple Deployments, we can reconstruct the Bolt from all of them.
         # It's limited to only Artifacts that can be excecuted and have been deployed.
         # Remove this when we use CRDs.
@@ -723,8 +722,8 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
             f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
-            f"{primitives.METADATA_LABEL_APP_PART_OF}={bolt_reference.project_name}",
-            f"{primitives.METADATA_LABEL_APP_VERSION}={bolt_reference.version}",
+            f"{primitives.METADATA_LABEL_APP_PART_OF}={bolt_ref.project_name}",
+            f"{primitives.METADATA_LABEL_APP_VERSION}={bolt_ref.version}",
         ]
 
         api_client = await self._get_api_client(environment)
@@ -757,52 +756,52 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
             return Bolt(
                 artifacts=artifacts,
-                project=bolt_reference.project_name,
+                project=bolt_ref.project_name,
                 provides=bolt_provides,
-                version=bolt_reference.version,
+                version=bolt_ref.version,
             )
 
-        raise BoltNotFound(bolt_reference)
+        raise BoltNotFound(bolt_ref)
 
     async def resolve_provided_resource_reference(
-        self, environment: KubernetesAPIEnvironment, provided_resource_reference: ProvidedResourceReference
+        self, environment: KubernetesAPIEnvironment, provided_resource_ref: ProvidedResourceReference
     ) -> ResolvedProvidedResource:
         for provided_resource in await self.list_provided_resources(
             environment,
-            project_names=[provided_resource_reference.project_name],
-            resource_names=[provided_resource_reference.resource_name],
+            project_names=[provided_resource_ref.project_name],
+            resource_names=[provided_resource_ref.resource_name],
         ):
             return provided_resource
 
-        raise ProvidedResourceNotFound(provided_resource_reference)
+        raise ProvidedResourceNotFound(provided_resource_ref)
 
     async def resolve_provided_service_reference(
         self,
         environment: KubernetesAPIEnvironment,
-        provided_service_reference: ProvidedServiceReference,
+        provided_service_ref: ProvidedServiceReference,
         *,
         externalized: bool = False,
     ) -> ResolvedProvidedService:
         for provided_service in await self.list_provided_services(
             environment,
-            project_names=[provided_service_reference.project_name],
-            artifact_names=[provided_service_reference.artifact_name],
-            service_names=[provided_service_reference.service_name],
+            project_names=[provided_service_ref.project_name],
+            artifact_names=[provided_service_ref.artifact_name],
+            service_names=[provided_service_ref.service_name],
             externalized=externalized,
         ):
             return provided_service
 
-        raise ProvidedServiceNotFound(provided_service_reference)
+        raise ProvidedServiceNotFound(provided_service_ref)
 
     async def resolve_resource_requirement(
         self, environment: KubernetesAPIEnvironment, resource_requirement: ResourceRequirement
     ) -> ResolvedProvidedResource:
-        provided_resource_reference = ProvidedResourceReference(
+        provided_resource_ref = ProvidedResourceReference(
             project_name=resource_requirement.project_name,
             resource_name=resource_requirement.resource_name,
         )
 
-        return await self.resolve_provided_resource_reference(environment, provided_resource_reference)
+        return await self.resolve_provided_resource_reference(environment, provided_resource_ref)
 
     async def resolve_service_requirement(
         self,
@@ -822,8 +821,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         pass
 
     def _ensure_namespace_exists(self, environment: KubernetesAPIEnvironment, api_client: ApiClient, namespace: str):
-        """Ensure the specified Environment has a properly setup Kubernetes Namespace."""
-
+        """Ensure the specified Environment has a properly configured Kubernetes Namespace."""
         api = client.CoreV1Api(api_client)
 
         labels = generate_environment_labels(environment)

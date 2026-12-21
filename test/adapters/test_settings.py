@@ -10,14 +10,22 @@ from ballista_sdk.adapters.kubernetes.settings import (
     KubernetesAPIConfigsAdapter,
     KubernetesAPISecretsAdapter,
 )
-from ballista_sdk.adapters.primitives import ArtifactReference, BoundSetting, ProvidedResourceReference
+from ballista_sdk.adapters.primitives import (
+    ArtifactReference,
+    BoundArtifactSetting,
+    BoundResourceSetting,
+    BoundSetting,
+    ProvidedResourceReference,
+)
 from ballista_sdk.adapters.settings import SettingsAdapter
 from ballista_sdk.api.v1 import (
     ConfigRequirement,
     Environment,
+    ProvidedResource,
     ProvidedResourceConfig,
     ProvidedResourceSecret,
     ResourceInstance,
+    ResourceRequirementInstance,
     SecretRequirement,
     SettingDataType,
     SettingValue,
@@ -129,6 +137,43 @@ def sample_settings() -> list[tuple[str, SettingDataType, SettingValue]]:
     ]
 
 
+@pytest.mark.unit
+def test_bound_setting_names():
+    artifact_ref = ArtifactReference("ephemeral", "agasi", "1.2.3")
+    provided_resource_ref = ProvidedResourceReference("project", "resource")
+
+    requirement = ConfigRequirement(name="known", type=SettingDataType.STRING)
+    artifact_setting = BoundArtifactSetting(artifact_ref, requirement)
+    assert artifact_setting.names == ("known",)
+
+    artifact_setting = BoundArtifactSetting(artifact_ref, requirement, "aliased")
+    assert artifact_setting.names == ("aliased",)
+
+    artifact_setting = BoundResourceSetting(
+        artifact_ref, provided_resource_ref, requirement, ResourceRequirementInstance()
+    )
+    assert artifact_setting.names == ("project", "resource", "known")
+
+    artifact_setting = BoundResourceSetting(
+        artifact_ref, provided_resource_ref, requirement, ResourceRequirementInstance(), "aliased"
+    )
+    assert artifact_setting.names == ("aliased",)
+
+    class ExtraResourceRequirementInstance(ResourceRequirementInstance):
+        req_name: str
+        opt_value: int | None = None
+
+    artifact_setting = BoundResourceSetting(
+        artifact_ref, provided_resource_ref, requirement, ExtraResourceRequirementInstance(req_name="frank")
+    )
+    assert artifact_setting.names == ("project", "resource", "frank", "null", "known")
+
+    artifact_setting = BoundResourceSetting(
+        artifact_ref, provided_resource_ref, requirement, ExtraResourceRequirementInstance(req_name="frank"), "aliased"
+    )
+    assert artifact_setting.names == ("aliased",)
+
+
 def _test_setting(
     settings_adapter: SettingsAdapter,
     environment: Environment,
@@ -183,17 +228,17 @@ def test_configs(
     subtests: pytest.Subtests,
 ):
     environment, configs_adapters = environment_with_secrets_adapters
-    artifact = ArtifactReference("ephemeral", "agasi", "1.2.3")
-    provided_resource = ProvidedResourceReference("ephemeral", "resource")
+    artifact_ref = ArtifactReference("ephemeral", "agasi", "1.2.3")
+    provided_resource_ref = ProvidedResourceReference("resource", "RESOURCE")
     resource = ResourceInstance()
 
     for name, type, value in sample_settings:
-        artifact_config = BoundSetting(
-            artifact=artifact,
-            setting=ConfigRequirement(name=name, description=f"{name} description", title=f"{name} Title", type=type),
+        artifact_config = BoundArtifactSetting(
+            artifact_ref,
+            ConfigRequirement(name=name, description=f"{name} description", title=f"{name} Title", type=type),
         )
-        known_artifact_config = BoundSetting(
-            artifact=artifact, setting=ConfigRequirement(name="known", type=SettingDataType.STRING)
+        known_artifact_config = BoundArtifactSetting(
+            artifact_ref, ConfigRequirement(name="known", type=SettingDataType.STRING), "aliased"
         )
 
         with subtests.test(type="artifact", name=name):
@@ -201,19 +246,17 @@ def test_configs(
                 ca.write(environment, known_artifact_config, "commodity")
             _test_setting(configs_adapters, environment, artifact_config, value, known_artifact_config)
 
-        resource_config = BoundSetting(
-            artifact=artifact,
-            setting=ProvidedResourceConfig(
-                name=name, description=f"{name} description", title=f"{name} Title", type=type
-            ),
-            provided_resource=provided_resource,
-            resource=resource,
+        resource_config = BoundResourceSetting(
+            artifact_ref,
+            provided_resource_ref,
+            ProvidedResourceConfig(name=name, description=f"{name} description", title=f"{name} Title", type=type),
+            resource,
         )
-        known_resource_config = BoundSetting(
-            artifact=artifact,
-            setting=ProvidedResourceConfig(name="known", type=SettingDataType.STRING),
-            provided_resource=provided_resource,
-            resource=resource,
+        known_resource_config = BoundResourceSetting(
+            artifact_ref,
+            provided_resource_ref,
+            ProvidedResourceConfig(name="known", type=SettingDataType.STRING),
+            resource,
         )
         with subtests.test(type="resource", name=name):
             with configs_adapters as ca:
@@ -227,17 +270,17 @@ def test_secrets(
     subtests: pytest.Subtests,
 ):
     environment, secrets_adapters = environment_with_secrets_adapters
-    artifact = ArtifactReference("ephemeral", "agasi", "1.2.3")
-    provided_resource = ProvidedResourceReference("ephemeral", "resource")
+    artifact_ref = ArtifactReference("ephemeral", "agasi", "1.2.3")
+    provided_resource_ref = ProvidedResourceReference("project", "resource")
     resource = ResourceInstance()
 
     for name, type, value in sample_settings:
-        artifact_secret = BoundSetting(
-            artifact=artifact,
-            setting=SecretRequirement(name=name, description=f"{name} description", title=f"{name} Title", type=type),
+        artifact_secret = BoundArtifactSetting(
+            artifact_ref,
+            SecretRequirement(name=name, description=f"{name} description", title=f"{name} Title", type=type),
         )
-        known_artifact_secret = BoundSetting(
-            artifact=artifact, setting=SecretRequirement(name="known", type=SettingDataType.STRING)
+        known_artifact_secret = BoundArtifactSetting(
+            artifact_ref, SecretRequirement(name="known", type=SettingDataType.STRING), "aliased"
         )
 
         with subtests.test(type="artifact", name=name):
@@ -245,19 +288,17 @@ def test_secrets(
                 sa.write(environment, known_artifact_secret, "commodity")
             _test_setting(secrets_adapters, environment, artifact_secret, value, known_artifact_secret)
 
-        resource_secret = BoundSetting(
-            artifact=artifact,
-            setting=ProvidedResourceSecret(
-                name=name, description=f"{name} description", title=f"{name} Title", type=type
-            ),
-            provided_resource=provided_resource,
-            resource=resource,
+        resource_secret = BoundResourceSetting(
+            artifact_ref,
+            provided_resource_ref,
+            ProvidedResourceSecret(name=name, description=f"{name} description", title=f"{name} Title", type=type),
+            resource,
         )
-        known_resource_secret = BoundSetting(
-            artifact=artifact,
-            setting=ProvidedResourceSecret(name="known", type=SettingDataType.STRING),
-            provided_resource=provided_resource,
-            resource=resource,
+        known_resource_secret = BoundResourceSetting(
+            artifact_ref,
+            provided_resource_ref,
+            ProvidedResourceSecret(name="known", type=SettingDataType.STRING),
+            resource,
         )
         with subtests.test(type="resource", name=name):
             with secrets_adapters as sa:

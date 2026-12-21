@@ -71,7 +71,12 @@ target-version = "py313"
 select = [
     "D",   # enforce pydocstyle
     "DOC", # enforce docs args and types
+    "I",   # isort
+    "UP",  # upgrade
 ]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
 
 [tool.ruff.lint.pydocstyle]
 convention = "google" # Use Google-style docstrings

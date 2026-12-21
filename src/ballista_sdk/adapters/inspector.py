@@ -25,6 +25,7 @@ from .primitives import (
     ProvidedServiceReference,
     ResolvedProvidedResource,
     ResolvedProvidedService,
+    ServiceLocation,
 )
 
 
@@ -100,12 +101,12 @@ class BoltInspector:
         """List ProvidedResources with the providing ArtifactReference in the specified Bolts."""
         return [
             ResolvedProvidedResource(
-                provided_resource=resource,
-                artifact_reference=ArtifactReference(
+                artifact_ref=ArtifactReference(
                     project_name=bolt.project,
                     artifact_name=artifact.name,
                     version=bolt.version,
                 ),
+                provided_resource=resource,
             )
             for bolt in bolts
             if not project_names or bolt.project in project_names
@@ -135,13 +136,15 @@ class BoltInspector:
             provided_services.extend(
                 [
                     ResolvedProvidedService(
-                        provided_service=vps.service,
-                        artifact_reference=ArtifactReference(
+                        artifact_ref=ArtifactReference(
                             project_name=bolt.project,
                             artifact_name=vps.artifact,
                             version=bolt.version,
                         ),
-                        host=vps.ipv4_address,
+                        provided_service=vps.service,
+                        location=ServiceLocation(
+                            vps.ipv4_address, vps.service.service_path, vps.service.service_port, vps.service.use_tls
+                        ),
                     )
                     for vps in bolt.provides.services
                     if (not artifact_names or vps.artifact in artifact_names)
@@ -187,25 +190,32 @@ class BoltInspector:
                     if service_names and service.name not in service_names:
                         continue
 
-                    service_host = service.name
+                    host = service.name
+                    path = service.service_path
+                    port = service.service_port
+                    use_tls = service.use_tls
                     if environment and execution_parameters:
                         service_execution_parameters = execution_parameters.external_service_params_by_name(
                             environment.name, bolt.project, artifact.name, service.name
                         )
                         if not service_execution_parameters.host:
+                            # If service has no host defined here, it isn't locatable, so its skipped.
                             continue
 
-                        service_host = service_execution_parameters.host
+                        host = service_execution_parameters.host
+                        path = service_execution_parameters.path or path
+                        port = service_execution_parameters.port or port
+                        use_tls = service_execution_parameters.use_tls or use_tls
 
                     artifact_provided_services.append(
                         ResolvedProvidedService(
-                            provided_service=service,
-                            artifact_reference=ArtifactReference(
+                            artifact_ref=ArtifactReference(
                                 project_name=bolt.project,
                                 artifact_name=artifact.name,
                                 version=bolt.version,
                             ),
-                            host=service_host,
+                            provided_service=service,
+                            location=ServiceLocation(host, path, port, use_tls),
                         )
                     )
 
@@ -284,17 +294,17 @@ class BoltInspector:
         ]
 
     @classmethod
-    def resolve_artifact_reference(cls, bolts: Iterable[Bolt], artifact_reference: ArtifactReference) -> Artifact:
+    def resolve_artifact_reference(cls, bolts: Iterable[Bolt], artifact_ref: ArtifactReference) -> Artifact:
         """Resolves a reference to an Artifact in the specified Environment, returning the Artifact it was from. Raises UnknownArtifact if it cannot be found."""
         for bolt in bolts:
-            if bolt.project != artifact_reference.project_name or bolt.version != artifact_reference.version:
+            if bolt.project != artifact_ref.project_name or bolt.version != artifact_ref.version:
                 continue
 
             for artifact in bolt.artifacts:
-                if artifact.name == artifact_reference.artifact_name:
+                if artifact.name == artifact_ref.artifact_name:
                     return artifact
 
-        raise ArtifactNotFound(artifact_reference)
+        raise ArtifactNotFound(artifact_ref)
 
     @classmethod
     def resolve_bolt_reference(cls, bolts: Iterable[Bolt], bolt_reference: BoltReference) -> Bolt:

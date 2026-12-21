@@ -2,9 +2,9 @@ from enum import StrEnum, auto
 from typing import Annotated
 
 from openapi_pydantic import DataType, Schema
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field, RootModel, create_model
 
-from .common import BaseNamedModel, BaseOneOfModel
+from .common import ENVVAR_PATTERN, AliasField, BaseNamedModel, BaseOneOfModel
 from .services import ServiceRequirement
 from .settings import Config, Secret
 
@@ -29,7 +29,7 @@ class ProvidedResourceRequirementSchema(Schema, frozen=True):
 class ResourceInstance(BaseModel):
     """Instance of data for a ResourceRequirement."""
 
-    pass
+    alias: Annotated[dict[str, Annotated[str, AliasField]], Field()] = {}
 
 
 class _BaseServiceResourceTransport(BaseModel):
@@ -72,7 +72,14 @@ class ProvidedResource(BaseNamedModel):
         Field(description="Configs that are provisioned and provided to the Artifact."),
     ] = []
     linked: Annotated[ProvidedResourceLinkedItems, Field(default_factory=ProvidedResourceLinkedItems)]
-    prefix: Annotated[str, Field(description="Default prefix of values received by Artifact.")]
+    prefix: Annotated[
+        str,
+        Field(
+            description="Default prefix of environment variables received by Artifact.",
+            pattern=ENVVAR_PATTERN,
+            min_length=1,
+        ),
+    ]
     requirements: Annotated[
         ProvidedResourceRequirementSchema,
         Field(
@@ -238,27 +245,24 @@ class ResourceRequirementInstance(ResourceInstance):
 class ResourceRequirement(BaseOneOfModel):
     """Requirement for a Resource.
 
-    Shorthand definitions possible when no required data:
-    ```
+    Shorthand definitions possible when no required data and no aliases wanted:
+    ```yaml
     project: resource
     ```
 
     Complete definition when requirement requires data or for aliasing:
-    ```
+    ```yaml
     project:
         resource:
             field: burger
-            field_alias: ALIASED_FIELD
+            alias:
+                field: ALIASED_FIELD
     ```
     """
 
     model_config = {"extra": "allow"}
 
     __pydantic_extra__: dict[str, str | dict[str, ResourceRequirementInstance]]
-
-    @property
-    def prefix(self) -> None:
-        return None
 
     @property
     def project_name(self) -> str:

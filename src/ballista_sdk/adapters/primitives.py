@@ -1,6 +1,6 @@
 """Internal primitives."""
 
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from ballista_sdk.api.v1 import ProvidedResource, ProvidedService, ResourceInstance, Setting
 
@@ -34,49 +34,108 @@ class ProvidedResourceReference(NamedTuple):
 
 
 class ProvidedServiceReference(NamedTuple):
+    """Reference to a Provided Service by its name, the Artifact's name, and the Project's name its in."""
+
     project_name: str
     artifact_name: str
     service_name: str
 
 
 class ResolvedProvidedResource(NamedTuple):
-    """Provided Resource with reference to the providing Artifact."""
+    """`ProvidedResource` with an `ArtifactReference` to the providing `Artifact`."""
 
+    artifact_ref: ArtifactReference
     provided_resource: ProvidedResource
-    artifact_reference: ArtifactReference
 
     @property
-    def provided_resource_reference(self) -> ProvidedResourceReference:
+    def provided_resource_ref(self) -> ProvidedResourceReference:
+        """Get a `ProvidedResourceReference` to the `ProvidedResource`."""
         return ProvidedResourceReference(
-            project_name=self.artifact_reference.project_name, resource_name=self.provided_resource.name
+            project_name=self.artifact_ref.project_name, resource_name=self.provided_resource.name
         )
 
 
-class ResolvedProvidedService(NamedTuple):
-    """Provided Service with reference to the providing Artifact and host."""
+class ServiceLocation(NamedTuple):
+    """Location of a `ProvidedService`."""
 
-    provided_service: ProvidedService
-    artifact_reference: ArtifactReference
     host: str
+    path: str | None
+    port: int
+    use_tls: bool
+
+
+class ResolvedProvidedService(NamedTuple):
+    """`ProvidedService` with an `ArtifactReference` to the providing `Artifact` and its resolved `ServiceLocation`."""
+
+    artifact_ref: ArtifactReference
+    provided_service: ProvidedService
+    location: ServiceLocation
 
     @property
-    def provided_service_reference(self) -> ProvidedServiceReference:
+    def provided_service_ref(self) -> ProvidedServiceReference:
+        """Gets a `ProvidedServiceReference` to the `ProvidedService`."""
         return ProvidedServiceReference(
-            project_name=self.artifact_reference.project_name,
-            artifact_name=self.artifact_reference.artifact_name,
+            project_name=self.artifact_ref.project_name,
+            artifact_name=self.artifact_ref.artifact_name,
             service_name=self.provided_service.name,
         )
 
 
-class BoundSetting(NamedTuple):
-    """A Setting bound to an owner."""
+class BoundSetting(Protocol):
+    """A Setting bound to an Artifact."""
 
-    artifact: ArtifactReference
+    @property
+    def artifact_ref(self) -> ArtifactReference:
+        """ArtifactReference bound to a Setting."""
+        ...
+
+    @property
+    def setting(self) -> Setting:
+        """Setting bound to an Artifact."""
+        ...
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Name of Artifact + Setting."""
+        ...
+
+
+class BoundArtifactSetting(NamedTuple):
+    """A Setting from a specific Artifact bound for its own use."""
+
+    artifact_ref: ArtifactReference
+    """ArtifactReference setting is bound to."""
     setting: Setting
-    """Artifact setting."""
+    """Setting to bind to an Artifact."""
     alias: str | None = None
 
-    provided_resource: ProvidedResourceReference | None = None
-    """Resource setting originated from."""
+    @property
+    def names(self) -> tuple[str, ...]:
+        if self.alias:
+            return (self.alias,)
 
-    resource: ResourceInstance | None = None
+        return (self.setting.name,)
+
+
+class BoundResourceSetting(NamedTuple):
+    """A Setting from a ProvidedResource bound for use by a specific Artifact."""
+
+    artifact_ref: ArtifactReference
+    provided_resource_ref: ProvidedResourceReference
+    setting: Setting
+    resource: ResourceInstance
+    alias: str | None = None
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        if self.alias:
+            return (self.alias,)
+
+        resource_fields = dict(self.resource)
+        resource_fields.pop("alias", None)
+
+        return (
+            self.provided_resource_ref
+            + tuple("null" if v is None else str(v) for v in resource_fields.values())
+            + (self.setting.name,)
+        )

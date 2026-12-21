@@ -39,12 +39,16 @@ class BaseSetting(BaseNamedModel, ABC):
 
 
 class Config(BaseSetting):
+    required: Annotated[bool, Field(description="Indicates the config value is required.")] = False
+
     @property
     def sensitive(self) -> Literal[False]:
         return False
 
 
 class Secret(BaseSetting):
+    required: Annotated[bool, Field(description="Indicates the secret value is required.")] = True
+
     @property
     def sensitive(self) -> Literal[True]:
         return True

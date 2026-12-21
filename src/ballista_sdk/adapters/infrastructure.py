@@ -5,9 +5,13 @@ from typing import Protocol
 
 from ballista_sdk.api.v1 import (
     Artifact,
+    ArtifactExecution,
     Bolt,
     Environment,
     ExecutionParameters,
+    ExternalizedServiceParameters,
+    ProvidedResource,
+    ProvidedService,
     ResourceRequirement,
     ResourceStatus,
     ServiceRequirement,
@@ -26,10 +30,20 @@ from .primitives import (
     ProvidedServiceReference,
     ResolvedProvidedResource,
     ResolvedProvidedService,
+    ServiceLocation,
 )
 from .repository import BoltRepository
-from .resources.transports import ResourceProviderTransport, RESTResourceProviderTransport
-from .settings import SETTING_DEFAULT_VALUES, BoundSetting, SettingsAdapter
+from .resources.transports import (
+    ResourceProviderTransport,
+    RESTResourceProviderTransport,
+)
+from .settings import (
+    SETTING_DEFAULT_VALUES,
+    BoundArtifactSetting,
+    BoundResourceSetting,
+    BoundSetting,
+    SettingsAdapter,
+)
 
 
 class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Protocol):
@@ -70,7 +84,7 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         artifact_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
     ) -> Iterable[ResolvedProvidedResource]:
-        """List available Resources with the providing ArtifactReference in the specified Environments."""
+        """List resolved `ProvidedResource`s in the specified `Environment`."""
         ...
 
     async def list_provided_services(
@@ -83,7 +97,7 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         service_types: Collection[ServiceType] | None = None,
         externalized: bool = False,
     ) -> Iterable[ResolvedProvidedService]:
-        """List Services in the specified Environments."""
+        """List resolved `ProvidedService`s in the specified `Environment`."""
         ...
 
     async def list_resource_requirements(
@@ -96,7 +110,7 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         resource_names: Collection[str] | None = None,
         resource_statuses: Collection[ResourceStatus] | None = None,
     ) -> Iterable[tuple[ArtifactReference, ProvidedResourceReference, ResourceStatus]]:
-        """List Resources required by other Artifacts in the specified Environments."""
+        """List Resources required by other Artifacts in the specified `Environment`."""
         ...
 
     async def list_service_requirements(
@@ -110,17 +124,21 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         service_names: Collection[str] | None = None,
         service_types: Collection[ServiceType] | None = None,
     ) -> Iterable[tuple[ArtifactReference, ProvidedServiceReference]]:
-        """List Services required by other Artifacts in the specified Environments."""
+        """List Services required by other Artifacts in the specified `Environment`."""
         ...
 
     async def resolve_provided_resource_reference(
-        self, environment: E, provided_resource_reference: ProvidedResourceReference
+        self, environment: E, provided_resource_ref: ProvidedResourceReference
     ) -> ResolvedProvidedResource:
         """Resolves a `ProvidedResourceReference` fulfilled in the specified `Environment`."""
         pass
 
     async def resolve_provided_service_reference(
-        self, environment: E, provided_service_reference: ProvidedServiceReference, *, externalized: bool = False
+        self,
+        environment: E,
+        provided_service_ref: ProvidedServiceReference,
+        *,
+        externalized: bool = False,
     ) -> ResolvedProvidedService:
         """Resolves a `ProvidedServiceReference` fulfilled in the specified `Environment`."""
         pass
@@ -132,7 +150,11 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         ...
 
     async def resolve_service_requirement(
-        self, environment: E, service_requirement: ServiceRequirement, *, externalized: bool = False
+        self,
+        environment: E,
+        service_requirement: ServiceRequirement,
+        *,
+        externalized: bool = False,
     ) -> ResolvedProvidedService:
         """Resolves a `ServiceRequirement` fulfilled in the specified `Environment`, returning a `ProvidedService` with an `ArtifactReference` and address to reach it. Raises UnknownService if dependency cannot be met."""
         ...
@@ -142,15 +164,121 @@ def _destroy_resources(artifact: ArtifactReference, environment: Environment):
     pass
 
 
-async def init_artifact_settings_to_write(
-    environment: Environment, bolt: Bolt, artifact: Artifact
-) -> list[tuple[BoundSetting, SettingValue]]:
+def envvarize(*values: str) -> str:
+    return "_".join([v.upper().replace("-", "_") for v in values])
+
+
+def service_requirements_from_provided_resource(
+    provided_resource: ProvidedResource,
+    resource_requirement: ResourceRequirement | None = None,
+) -> Iterable[ServiceRequirement]:
+    """Extract `ServiceRequirement`s from a `ProvidedResource`, optionally including a `ResourceRequirement` for aliases."""
+    prefix = provided_resource.prefix
+    aliases = resource_requirement.resource_instance.alias if resource_requirement else {}
+    for service_requirement in provided_resource.linked.services:
+        yield ServiceRequirement.model_validate(
+            {
+                service_requirement.project_name: {
+                    service_requirement.artifact_name: {
+                        service_requirement.service_name: {
+                            "alias": {
+                                "host": aliases.get("host", f"{prefix}_HOST"),
+                                "path": aliases.get("path", f"{prefix}_PATH"),
+                                "port": aliases.get("port", f"{prefix}_PORT"),
+                                "use_tls": aliases.get("use_tls", f"{prefix}_USE_TLS"),
+                            }
+                        }
+                    }
+                }
+            }
+        )
+
+
+def _service_location_context(
+    location: ServiceLocation,
+    host_key: tuple[str, ...],
+    path_key: tuple[str, ...],
+    port_key: tuple[str, ...],
+    use_tls_key: tuple[str, ...],
+) -> dict[str, str]:
+    return (
+        {envvarize(*host_key): location.host}
+        | ({envvarize(*path_key): location.path} if location.path is not None else {})
+        | {
+            envvarize(*port_key): str(location.port),
+            envvarize(*use_tls_key): "true" if location.use_tls else "false",
+        }
+    )
+
+
+def create_context_from_service_requirements(
+    service_requirements: Iterable[ServiceRequirement],
+    service_providers: dict[ProvidedServiceReference, ResolvedProvidedService],
+) -> dict[str, str]:
+    context: dict[str, str] = {}
+    for service_requirement in service_requirements:
+        provided_service_reference = ProvidedServiceReference(
+            service_requirement.project_name,
+            service_requirement.artifact_name,
+            service_requirement.service_name,
+        )
+        _, _, location = service_providers[provided_service_reference]
+
+        prefix = provided_service_reference
+        service_instance = service_requirement.service_instance
+        host_key = (service_instance.alias.host,) if service_instance.alias.host else prefix + ("HOST",)
+        path_key = (service_instance.alias.path,) if service_instance.alias.path else prefix + ("PATH",)
+        port_key = (service_instance.alias.port,) if service_instance.alias.port else prefix + ("PORT",)
+        use_tls_key = (service_instance.alias.use_tls,) if service_instance.alias.use_tls else prefix + ("USE_TLS",)
+
+        context.update(_service_location_context(location, host_key, path_key, port_key, use_tls_key))
+
+    return context
+
+
+def create_context_from_provided_services(
+    provided_services: Iterable[ProvidedService],
+    externalized_service_parameters: dict[str, ExternalizedServiceParameters],
+) -> dict[str, str]:
+    """Create context with details on how a `ProvidedService` is being executed."""
+    context: dict[str, str] = {}
+    for service in provided_services:
+        host = "localhost"
+        path = service.service_path
+        params = externalized_service_parameters.get(service.name)
+        if params:
+            if params.host:
+                host = params.host
+            if params.path:
+                path = params.path
+
+        # Host and Path are not defined by the ProvidedService, so they can be determined by execution parameters.
+        location = ServiceLocation(host, path, service.service_port, service.use_tls)
+
+        prefix = (service.name, "service")
+        context.update(
+            _service_location_context(
+                location,
+                prefix + ("HOST",),
+                prefix + ("PATH",),
+                prefix + ("PORT",),
+                prefix + ("USE_TLS",),
+            )
+        )
+
+    return context
+
+
+async def pair_artifact_settings_with_values(
+    bolt: Bolt, artifact: Artifact
+) -> list[tuple[BoundArtifactSetting, SettingValue]]:
+    """Pair all Artifact settings with default values according to their types."""
     if not artifact.execution:
         return []
 
     return [
         (
-            BoundSetting(
+            BoundArtifactSetting(
                 ArtifactReference(
                     project_name=bolt.project,
                     artifact_name=artifact.name,
@@ -164,48 +292,56 @@ async def init_artifact_settings_to_write(
     ]
 
 
-# TODO: Put this somewhere else
-async def get_resource_settings_to_write(
+# TODO: Put this somewhere else?
+async def pair_resource_settings_with_values(
     transport: ResourceProviderTransport,
     environment: Environment,
-    artifact: ArtifactReference,
+    artifact_ref: ArtifactReference,
     resolved_provided_resource: ResolvedProvidedResource,
     resource_requirement: ResourceRequirement,
     *,
     force_update: bool = False,
-) -> list[tuple[BoundSetting, SettingValue]]:
-    """Get BoundSettings and values to write."""
+) -> list[tuple[BoundResourceSetting, SettingValue]]:
+    """Pair BoundResourceSettings and values based on the status of the Resource."""
     provided_resource = resolved_provided_resource.provided_resource
-    provided_resource_reference = resolved_provided_resource.provided_resource_reference
-    resource = resource_requirement.resource_instance
-    aliased_data = resource.__pydantic_extra__ or {}
 
-    resource_status, _, _ = await transport.get_resource_status(environment, artifact, resource)
+    resource = resource_requirement.resource_instance
+
+    resource_status, _, _ = await transport.get_resource_status(environment, artifact_ref, resource)
 
     if resource_status == ResourceStatus.NOT_FOUND:
         # Resource not found, so provision it.
-        _, config_values, secret_values = await transport.provision_resource(environment, artifact, resource)
+        _, config_values, secret_values = await transport.provision_resource(environment, artifact_ref, resource)
 
-        # Verify all secrets are accounted for, as they ARE required.
-        missing_secrets = [s.name for s in provided_resource.secrets if secret_values.get(s.name) is None]
-        if missing_secrets:
-            raise Exception(f"NEEDED: f{missing_secrets}")
+        required_settings_missing = [
+            s
+            for settings, values in [
+                (provided_resource.configs, config_values),
+                (provided_resource.secrets, secret_values),
+            ]
+            for s in settings
+            if s.required and values.get(s.name) is None
+        ]
+        if required_settings_missing:
+            raise Exception(f"NEEDED: f{required_settings_missing}")
 
     elif force_update:
         # Resource exists; force an update.
-        _, config_values, secret_values = await transport.update_resource(environment, artifact, resource)
+        _, config_values, secret_values = await transport.update_resource(environment, artifact_ref, resource)
 
     else:
         return []
 
+    aliases = resource.alias
+    provided_resource_ref = resolved_provided_resource.provided_resource_ref
     return [
         (
-            BoundSetting(
-                artifact,
+            BoundResourceSetting(
+                artifact_ref,
+                provided_resource_ref,
                 setting,
-                aliased_data.get(f"{setting.name}_alias"),
-                provided_resource_reference,
                 resource,
+                aliases.get(setting.name),
             ),
             values[setting.name],
         )
@@ -230,23 +366,25 @@ async def transport_resource_provider(
     if not provided_resource.transport:
         raise ValueError()
 
-    artifact_reference = resolved_provided_resource.artifact_reference
+    artifact_ref = resolved_provided_resource.artifact_ref
     if rest_transport := provided_resource.transport.rest:
         service_reference = ProvidedServiceReference(
-            artifact_reference.project_name, artifact_reference.artifact_name, rest_transport.service
+            artifact_ref.project_name,
+            artifact_ref.artifact_name,
+            rest_transport.service,
         )
-        resolved_provided_service = await adapter.resolve_provided_service_reference(
+        _, _, location = await adapter.resolve_provided_service_reference(
             environment, service_reference, externalized=externalized
         )
-        provided_service = resolved_provided_service.provided_service
-        protocol = "https" if provided_service.secure else "http"
+        protocol = "https" if location.use_tls else "http"
 
+        # TODO: Will need a better URL fragment combiner
         return RESTResourceProviderTransport(
             ProvidedResourceReference(
-                project_name=artifact_reference.project_name,
+                project_name=artifact_ref.project_name,
                 resource_name=provided_resource.name,
             ),
-            f"{protocol}://{resolved_provided_service.host}:{provided_service.service_port}{rest_transport.path}",
+            f"{protocol}://{location.host}:{location.port}{location.path}{rest_transport.path}",
         )
 
     raise ValueError()
@@ -260,12 +398,12 @@ async def resolve_artifact_resource_requirements(adapter: InfrastructureAdapter,
             continue
 
         for resource_requirement in artifact.execution.requires.resources:
-            provided_resource_reference = ProvidedResourceReference(
+            provided_resource_ref = ProvidedResourceReference(
                 project_name=resource_requirement.project_name,
                 resource_name=resource_requirement.resource_name,
             )
 
-            if provided_resource_reference not in resource_providers:
+            if provided_resource_ref not in resource_providers:
                 # Attempt to resolve from the Bolt first.
                 try:
                     resolution = BoltInspector.resolve_resource_requirement([bolt], resource_requirement)
@@ -273,13 +411,17 @@ async def resolve_artifact_resource_requirements(adapter: InfrastructureAdapter,
                 except ProvidedResourceNotFound:
                     resolution = await adapter.resolve_resource_requirement(environment, resource_requirement)
 
-                resource_providers[provided_resource_reference] = resolution
+                resource_providers[provided_resource_ref] = resolution
 
     return resource_providers
 
 
 async def resolve_artifact_requirements(
-    adapter: InfrastructureAdapter, environment: Environment, bolt: Bolt, *, externalized: bool = False
+    adapter: InfrastructureAdapter,
+    environment: Environment,
+    bolt: Bolt,
+    *,
+    externalized: bool = False,
 ) -> tuple[
     dict[ProvidedResourceReference, ResolvedProvidedResource],
     dict[ProvidedServiceReference, ResolvedProvidedService],
@@ -298,12 +440,12 @@ async def resolve_artifact_requirements(
 
         resource_service_requirements = []
         for resource_requirement in artifact.execution.requires.resources:
-            provided_resource_reference = ProvidedResourceReference(
+            provided_resource_ref = ProvidedResourceReference(
                 project_name=resource_requirement.project_name,
                 resource_name=resource_requirement.resource_name,
             )
 
-            if provided_resource_reference not in resource_providers:
+            if provided_resource_ref not in resource_providers:
                 # Attempt to resolve from the Bolt first.
                 try:
                     resolution = BoltInspector.resolve_resource_requirement([bolt], resource_requirement)
@@ -311,7 +453,7 @@ async def resolve_artifact_requirements(
                 except ProvidedResourceNotFound:
                     resolution = await adapter.resolve_resource_requirement(environment, resource_requirement)
 
-                resource_providers[provided_resource_reference] = resolution
+                resource_providers[provided_resource_ref] = resolution
 
                 # Add any linked services to our requirements
                 resource_service_requirements.extend(resolution.provided_resource.linked.services)
@@ -327,7 +469,10 @@ async def resolve_artifact_requirements(
                 # Attempt to resolve from the Bolt first.
                 try:
                     resolution = BoltInspector.resolve_service_requirement(
-                        [bolt], service_requirement, environment=environment, execution_parameters=execution_parameters
+                        [bolt],
+                        service_requirement,
+                        environment=environment,
+                        execution_parameters=execution_parameters,
                     )
 
                 except ProvidedServiceNotFound:
