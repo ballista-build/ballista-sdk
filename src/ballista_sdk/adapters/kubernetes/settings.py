@@ -7,6 +7,7 @@ from kubernetes import client
 from kubernetes.client.exceptions import ApiException
 
 from ballista_sdk.adapters import SettingsAdapter
+from ballista_sdk.adapters.infrastructure import envvarize
 from ballista_sdk.adapters.primitives import ArtifactReference, BoundSetting, ProvidedResourceReference
 from ballista_sdk.adapters.settings import SettingsOperation
 from ballista_sdk.api.v1 import (
@@ -22,7 +23,7 @@ from .environments import (
     get_environment_apiclient,
     get_environment_config,
 )
-from .generation import envvarize, generate_artifact_settings_refname
+from .generation import generate_artifact_settings_refname
 
 
 def _setting_key(bound_setting: BoundSetting) -> str:

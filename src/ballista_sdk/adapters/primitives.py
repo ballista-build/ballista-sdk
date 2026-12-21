@@ -42,30 +42,41 @@ class ProvidedServiceReference(NamedTuple):
 
 
 class ResolvedProvidedResource(NamedTuple):
-    """Provided Resource with reference to the providing Artifact."""
+    """`ProvidedResource` with an `ArtifactReference` to the providing `Artifact`."""
 
+    artifact_ref: ArtifactReference
     provided_resource: ProvidedResource
-    artifact_reference: ArtifactReference
 
     @property
-    def provided_resource_reference(self) -> ProvidedResourceReference:
+    def provided_resource_ref(self) -> ProvidedResourceReference:
+        """Get a `ProvidedResourceReference` to the `ProvidedResource`."""
         return ProvidedResourceReference(
-            project_name=self.artifact_reference.project_name, resource_name=self.provided_resource.name
+            project_name=self.artifact_ref.project_name, resource_name=self.provided_resource.name
         )
 
 
-class ResolvedProvidedService(NamedTuple):
-    """Provided Service with reference to the providing Artifact and host."""
+class ServiceLocation(NamedTuple):
+    """Location of a `ProvidedService`."""
 
-    provided_service: ProvidedService
-    artifact_reference: ArtifactReference
     host: str
+    path: str | None
+    port: int
+    use_tls: bool
+
+
+class ResolvedProvidedService(NamedTuple):
+    """`ProvidedService` with an `ArtifactReference` to the providing `Artifact` and its resolved `ServiceLocation`."""
+
+    artifact_ref: ArtifactReference
+    provided_service: ProvidedService
+    location: ServiceLocation
 
     @property
-    def provided_service_reference(self) -> ProvidedServiceReference:
+    def provided_service_ref(self) -> ProvidedServiceReference:
+        """Gets a `ProvidedServiceReference` to the `ProvidedService`."""
         return ProvidedServiceReference(
-            project_name=self.artifact_reference.project_name,
-            artifact_name=self.artifact_reference.artifact_name,
+            project_name=self.artifact_ref.project_name,
+            artifact_name=self.artifact_ref.artifact_name,
             service_name=self.provided_service.name,
         )
 

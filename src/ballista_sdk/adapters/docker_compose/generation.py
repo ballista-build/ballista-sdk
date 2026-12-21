@@ -3,6 +3,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from ballista_sdk.adapters.infrastructure import (
+    create_context_from_provided_services,
+    create_context_from_service_requirements,
+    service_requirements_from_provided_resource,
+)
 from ballista_sdk.adapters.primitives import (
     ArtifactReference,
     ProvidedResourceReference,
@@ -70,21 +75,15 @@ def _generate_envfile_filename(ref_name: str, sensitive: bool) -> str:
     return ref_name + ("-secrets" if sensitive else "-configs") + ".env"
 
 
-def envvarize(*values: str) -> str:
-    return "_".join([v.upper().replace("-", "_") for v in values])
-
-
-def generate_artifact_setting_envfile_filename(artifact_reference: ArtifactReference, sensitive: bool) -> str:
-    return _generate_envfile_filename(
-        f"{artifact_reference.project_name}-{artifact_reference.artifact_name}", sensitive
-    )
+def generate_artifact_setting_envfile_filename(artifact_ref: ArtifactReference, sensitive: bool) -> str:
+    return _generate_envfile_filename(f"{artifact_ref.project_name}-{artifact_ref.artifact_name}", sensitive)
 
 
 def generate_resource_setting_envfile_filename(
-    provided_resource_reference: ProvidedResourceReference, sensitive: bool
+    provided_resource_ref: ProvidedResourceReference, sensitive: bool
 ) -> str:
     return _generate_envfile_filename(
-        f"{provided_resource_reference.project_name}-resources-{provided_resource_reference.resource_name}", sensitive
+        f"{provided_resource_ref.project_name}-resources-{provided_resource_ref.resource_name}", sensitive
     )
 
 
@@ -100,12 +99,10 @@ class DockerComposeInfrastructureGenerator:
         if env not in service.env_file:
             service.env_file = service.env_file + [env]
 
-    def add_artifact_setting(
-        self, service: DockerComposeService, artifact_reference: ArtifactReference, setting: Setting
-    ):
+    def _add_artifact_setting(self, service: DockerComposeService, artifact_ref: ArtifactReference, setting: Setting):
         self._add_envfile(
             service,
-            generate_artifact_setting_envfile_filename(artifact_reference, setting.sensitive),
+            generate_artifact_setting_envfile_filename(artifact_ref, setting.sensitive),
             setting.sensitive,
         )
 
@@ -144,7 +141,7 @@ class DockerComposeInfrastructureGenerator:
 
             # Create a "provider service" entry for every Resource Requirement
             for req in artifact_execution.requires.resources:
-                _, resource_provider_artifact_reference = resource_providers[
+                resource_provider_artifact_ref, _ = resource_providers[
                     ProvidedResourceReference(project_name=req.project_name, resource_name=req.resource_name)
                 ]
 
@@ -162,7 +159,7 @@ class DockerComposeInfrastructureGenerator:
 
                 services[provider_service_name] = DockerComposeService(
                     depends_on={
-                        f"{resource_provider_artifact_reference.project_name}-{resource_provider_artifact_reference.artifact_name}": {
+                        f"{resource_provider_artifact_ref.project_name}-{resource_provider_artifact_ref.artifact_name}": {
                             "condition": "service_healthy"
                         }
                     },
@@ -232,9 +229,8 @@ class DockerComposeInfrastructureGenerator:
         if not docker_image:
             raise ValueError()
 
-        env_network_name = f"env-{environment.name}"
         artifact_ref_name = _get_artifact_ref_name(bolt, artifact)
-        artifact_reference = ArtifactReference(bolt.project, artifact.name, bolt.version)
+        artifact_ref = ArtifactReference(bolt.project, artifact.name, bolt.version)
 
         compose_service = DockerComposeService(container_name=artifact_ref_name, image=docker_image.image, networks={})
 
@@ -271,141 +267,81 @@ class DockerComposeInfrastructureGenerator:
 
         env = {}
 
-        # TODO: Hoist these out so they can be provider services
+        service_requirements = artifact_execution.requires.services.copy()
+
+        # TODO: Hoist these out so they can be provider services?
+        #
         # Resource Requirements
+        #
         resource_settings: list[Setting] = []
-        resource_service_requirements = []
-        depends_keys = set()
+        artifact_ref_depends: set[ArtifactReference] = set()
         for resource_requirement in artifact_execution.requires.resources:
-            provided_resource_reference = ProvidedResourceReference(
+            provided_resource_ref = ProvidedResourceReference(
                 project_name=resource_requirement.project_name, resource_name=resource_requirement.resource_name
             )
-            provided_resource, provider_artifact_reference = resource_providers[provided_resource_reference]
+            provider_artifact_ref, provided_resource = resource_providers[provided_resource_ref]
 
-            resource_settings.extend(provided_resource.configs)
-            resource_settings.extend(provided_resource.secrets)
+            # Build up all the resource settings with minimal function calls.
+            resource_settings.extend(provided_resource.configs + provided_resource.secrets)
 
-            prefix = (provided_resource_reference.project_name, provided_resource_reference.resource_name)
-            resource_instance = resource_requirement.resource_instance
-            aliases = resource_instance.alias
+            if provided_resource.linked.services:
+                service_requirements.extend(
+                    service_requirements_from_provided_resource(provided_resource, resource_requirement)
+                )
 
-            # Re-alias the linked services according to the resource requirement's configuration.
-            resource_service_requirements.extend(
-                [
-                    ServiceRequirement.model_validate(
-                        {
-                            service_requirement.project_name: {
-                                service_requirement.artifact_name: {
-                                    service_requirement.service_name: {
-                                        "alias": {
-                                            "host": aliases.get("host", envvarize(*prefix, "host")),
-                                            "port": aliases.get("port", envvarize(*prefix, "port")),
-                                            "secure": aliases.get("secure", envvarize(*prefix, "secure")),
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    )
-                    for service_requirement in provided_resource.linked.services
-                ]
-            )
+            artifact_ref_depends.add(provider_artifact_ref)
 
-            if env_network_name not in compose_service.networks:
-                compose_service.networks[env_network_name] = {}
-
-            depends_keys.add(f"{provider_artifact_reference.project_name}-{provider_artifact_reference.artifact_name}")
-
+        # Add the artifact configs, artifact secrets, and all the resource settings.
         [
-            self.add_artifact_setting(compose_service, artifact_reference, s)
+            self._add_artifact_setting(compose_service, artifact_ref, s)
             for s in artifact_execution.requires.configs + artifact_execution.requires.secrets + resource_settings
         ]
 
-        # Required Services
-        for service_requirement in artifact_execution.requires.services + resource_service_requirements:
-            provided_service_reference = ProvidedServiceReference(
-                service_requirement.project_name, service_requirement.artifact_name, service_requirement.service_name
-            )
-            provided_service, provider_artifact_reference, provided_service_host = service_providers[
-                provided_service_reference
+        #
+        # Service Requirements
+        #
+        # Add a dependency on the provider Artifact for all ServiceRequirements.
+        artifact_ref_depends.update(
+            [
+                service_providers[ProvidedServiceReference(r.project_name, r.artifact_name, r.service_name)][0]
+                for r in service_requirements
             ]
-            port_service = provided_service.grpc or provided_service.http or provided_service.tcp
-            if not port_service:
-                # WTF is it?
-                continue
+        )
+        env.update(create_context_from_service_requirements(service_requirements, service_providers))
 
-            prefix = (
-                provider_artifact_reference.project_name,
-                provider_artifact_reference.artifact_name,
-                provided_service.name,
-            )
-            service_instance = service_requirement.service_instance
-            host_key = (service_instance.alias.host,) if service_instance.alias.host else prefix + ("host",)
-            port_key = (service_instance.alias.port,) if service_instance.alias.port else prefix + ("port",)
-            secure_key = (service_instance.alias.secure,) if service_instance.alias.secure else prefix + ("secure",)
+        #
+        # Provided Services
+        #
+        services_provided = {service.name: service for service in artifact_execution.provides.services}
+        ports: list[dict[str, str]] = []
+        if services_provided:
+            for provided_service in services_provided.values():
+                external_params = artifact_execution_parameters.external_services.get(provided_service.name)
+                if external_params and external_params.host is not None:
+                    external_network_name = f"external-{external_params.host}"
+                    if external_network_name not in compose_service.networks:
+                        compose_service.networks[external_network_name] = {"aliases": [external_params.host]}
+
+                    # Only add ports when the service is externalized
+                    ports.append(
+                        {
+                            "name": provided_service.name,
+                            "published": str(external_params.port or provided_service.service_port),
+                            "target": str(provided_service.service_port),
+                        }
+                    )
 
             env.update(
-                {
-                    envvarize(*host_key): provided_service_host,
-                    envvarize(*port_key): str(port_service),
-                    envvarize(*secure_key): "true" if provided_service.secure else "false",
-                }
-            )
-
-            if env_network_name not in compose_service.networks:
-                compose_service.networks[env_network_name] = {}
-
-            depends_keys.add(f"{provider_artifact_reference.project_name}-{provider_artifact_reference.artifact_name}")
-
-        compose_service.depends_on = {key: {"condition": "service_healthy"} for key in depends_keys}
-
-        # Provided Services
-        services_provided = {}
-        compose_service.ports = ports = []
-        for service in artifact_execution.provides.services:
-            port_service = service.grpc or service.http or service.tcp
-            if port_service is None:
-                # WTF is it, then? Needs a better abstraction.
-                continue
-
-            services_provided[service.name] = service
-            if env_network_name not in compose_service.networks:
-                compose_service.networks[env_network_name] = {}
-
-            prefix = (service.name, "service")
-            host = "localhost"
-            path = "/"
-            secure = service.secure
-            env[envvarize(*prefix, "port")] = str(port_service)
-
-            external_service_parameters = artifact_execution_parameters.external_services.get(service.name)
-            if external_service_parameters and external_service_parameters.host is not None:
-                host = external_service_parameters.host
-
-                if external_service_parameters.path:
-                    path = external_service_parameters.path
-                if external_service_parameters.secure:
-                    # Only set when true; no insecure downgrading.
-                    secure = external_service_parameters.secure
-
-                network_name = f"external-{host}"
-                if network_name not in compose_service.networks:
-                    compose_service.networks[network_name] = {"aliases": [host]}
-
-                ports.append(
-                    {
-                        "name": service.name,
-                        "published": str(external_service_parameters.port or port_service),
-                        "target": str(port_service),
-                    }
+                create_context_from_provided_services(
+                    services_provided.values(), artifact_execution_parameters.external_services
                 )
+            )
+        if ports:
+            compose_service.ports = ports
 
-            env[envvarize(*prefix, "host")] = host
-            env[envvarize(*prefix, "secure")] = "true" if secure else "false"
-            if service.http:
-                env[envvarize(*prefix, "path")] = path
-
-        # Healthchecks; processed after services as they can depend on them.
+        #
+        # Provided Healthchecks
+        #
         if healthchecks := artifact_execution.provides.healthchecks:
             # Docker Compose only supports a single healthcheck
             if probe := (healthchecks.ready or healthchecks.alive or healthchecks.started):
@@ -434,6 +370,17 @@ class DockerComposeInfrastructureGenerator:
                 compose_service.volumes.append(
                     DockerComposeServiceVolume(target=volume.path, tmpfs=tmpfs_options, type="tmpfs")
                 )
+
+        # If there's any networking, add the local environment network
+        if artifact_ref_depends or services_provided:
+            compose_service.networks[f"env-{environment.name}"] = {}
+
+        # Add dependencies on other artifacts
+        if artifact_ref_depends:
+            compose_service.depends_on = {
+                f"{ard.project_name}-{ard.artifact_name}": {"condition": "service_healthy"}
+                for ard in artifact_ref_depends
+            }
 
         if env:
             compose_service.environment = env

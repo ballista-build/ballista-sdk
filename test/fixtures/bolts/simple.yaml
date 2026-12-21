@@ -31,7 +31,7 @@ artifacts:
                   name: "ALIASED_DATABASE"
                   host: "RENAMED_HOST"
                   port: "OTHER_PORT"
-                  secure: "RETITLED_SECURE"
+                  use_tls: "RETITLED_USE_TLS"
         secrets:
           - name: "secret-a"
             type: "string"

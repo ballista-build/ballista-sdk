@@ -4,7 +4,7 @@ from typing import Annotated
 from openapi_pydantic import DataType, Schema
 from pydantic import BaseModel, Field, RootModel, create_model
 
-from .common import AliasField, BaseNamedModel, BaseOneOfModel
+from .common import ENVVAR_PATTERN, AliasField, BaseNamedModel, BaseOneOfModel
 from .services import ServiceRequirement
 from .settings import Config, Secret
 
@@ -26,13 +26,10 @@ class ProvidedResourceRequirementSchema(Schema, frozen=True):
     pass
 
 
-type ResourceAliases = dict[str, AliasField]
-
-
 class ResourceInstance(BaseModel):
     """Instance of data for a ResourceRequirement."""
 
-    alias: Annotated[ResourceAliases, Field()] = {}
+    alias: Annotated[dict[str, Annotated[str, AliasField]], Field()] = {}
 
 
 class _BaseServiceResourceTransport(BaseModel):
@@ -75,7 +72,14 @@ class ProvidedResource(BaseNamedModel):
         Field(description="Configs that are provisioned and provided to the Artifact."),
     ] = []
     linked: Annotated[ProvidedResourceLinkedItems, Field(default_factory=ProvidedResourceLinkedItems)]
-    prefix: Annotated[str, Field(description="Default prefix of values received by Artifact.")]
+    prefix: Annotated[
+        str,
+        Field(
+            description="Default prefix of environment variables received by Artifact.",
+            pattern=ENVVAR_PATTERN,
+            min_length=1,
+        ),
+    ]
     requirements: Annotated[
         ProvidedResourceRequirementSchema,
         Field(

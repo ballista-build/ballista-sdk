@@ -250,43 +250,41 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
         # Call
         return []
 
-    async def resolve_artifact_reference(
-        self, environment: Environment, artifact_reference: ArtifactReference
-    ) -> Artifact:
-        return BoltInspector.resolve_artifact_reference(self._bolts, artifact_reference)
+    async def resolve_artifact_reference(self, environment: Environment, artifact_ref: ArtifactReference) -> Artifact:
+        return BoltInspector.resolve_artifact_reference(self._bolts, artifact_ref)
 
-    async def resolve_bolt_reference(self, environment: Environment, bolt_reference: BoltReference) -> Bolt:
-        return BoltInspector.resolve_bolt_reference(self._bolts, bolt_reference)
+    async def resolve_bolt_reference(self, environment: Environment, bolt_ref: BoltReference) -> Bolt:
+        return BoltInspector.resolve_bolt_reference(self._bolts, bolt_ref)
 
     async def resolve_provided_resource_reference(
-        self, environment: Environment, provided_resource_reference: ProvidedResourceReference
+        self, environment: Environment, provided_resource_ref: ProvidedResourceReference
     ) -> ResolvedProvidedResource:
         for resolved_provided_resource in await self.list_provided_resources(
             environment,
-            project_names=[provided_resource_reference.project_name],
-            resource_names=[provided_resource_reference.resource_name],
+            project_names=[provided_resource_ref.project_name],
+            resource_names=[provided_resource_ref.resource_name],
         ):
             return resolved_provided_resource
 
-        raise ProvidedResourceNotFound(provided_resource_reference)
+        raise ProvidedResourceNotFound(provided_resource_ref)
 
     async def resolve_provided_service_reference(
         self,
         environment: Environment,
-        provided_service_reference: ProvidedServiceReference,
+        provided_service_ref: ProvidedServiceReference,
         *,
         externalized: bool = False,
     ) -> ResolvedProvidedService:
         for resolved_provided_service in await self.list_provided_services(
             environment,
-            project_names=[provided_service_reference.project_name],
-            artifact_names=[provided_service_reference.artifact_name],
-            service_names=[provided_service_reference.service_name],
+            project_names=[provided_service_ref.project_name],
+            artifact_names=[provided_service_ref.artifact_name],
+            service_names=[provided_service_ref.service_name],
             externalized=externalized,
         ):
             return resolved_provided_service
 
-        raise ProvidedServiceNotFound(provided_service_reference)
+        raise ProvidedServiceNotFound(provided_service_ref)
 
     async def resolve_resource_requirement(
         self, environment: Environment, resource_requirement: ResourceRequirement

@@ -32,7 +32,7 @@ class ResourceProviderTransport[R: ResourceInstance = ResourceInstance](Resource
     Translates the `ResourceProvider` interface into remote calls, allowing an `InfrastructureAdapter` to communicate with a `ResourceProvider`.
     """
 
-    provided_resource_reference: ProvidedResourceReference
+    provided_resource_ref: ProvidedResourceReference
 
 
 @dataclass
@@ -72,7 +72,7 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
         artifact: ArtifactReference,
         resource: R,
     ) -> tuple[str, dict[str, Any] | None]:
-        json = resource.model_dump(mode="json") or None
+        json = resource.model_dump(mode="json", exclude={"alias"}) or None
 
         return self._artifact_request(environment, artifact), json
 

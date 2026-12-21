@@ -6,6 +6,7 @@ from typing import Literal, Self, cast
 import dotenv
 
 from ballista_sdk.adapters import SettingsAdapter
+from ballista_sdk.adapters.infrastructure import envvarize
 from ballista_sdk.adapters.primitives import BoundSetting
 from ballista_sdk.api.v1 import (
     Environment,
@@ -14,7 +15,6 @@ from ballista_sdk.api.v1 import (
 )
 
 from .generation import (
-    envvarize,
     generate_artifact_setting_envfile_filename,
     generate_resource_setting_envfile_filename,
 )

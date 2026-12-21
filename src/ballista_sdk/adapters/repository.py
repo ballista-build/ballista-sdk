@@ -57,14 +57,14 @@ class BoltRepository[E: Environment = Environment](Protocol):
         """Remove a Bolt from the specified Environment."""
         ...
 
-    async def resolve_artifact_reference(self, environment: E, artifact_reference: ArtifactReference) -> Artifact:
+    async def resolve_artifact_reference(self, environment: E, artifact_ref: ArtifactReference) -> Artifact:
         """Resolves a reference to an Artifact in the specified Environment, returning the Artifact.
 
         :raises UnknownArtifact: Artifact cannot be found.
         """
         ...
 
-    async def resolve_bolt_reference(self, environment: E, bolt_reference: BoltReference) -> Bolt:
+    async def resolve_bolt_reference(self, environment: E, bolt_ref: BoltReference) -> Bolt:
         """Resolves a reference to a Bolt in the specified Environment, returning the Bolt.
 
         :raises UnknownBolt: Bolt cannot be found.

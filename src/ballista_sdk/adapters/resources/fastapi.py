@@ -1,16 +1,23 @@
 from email.policy import HTTP
 
 try:
-    from fastapi import APIRouter, Depends, Query, Response, Security
-    from fastapi import exceptions as fastapi_exceptions
-    from fastapi import status as fastapi_status
+    from fastapi import (
+        APIRouter,
+        Depends,
+        Query,
+        Response,
+        Security,
+        exceptions as fastapi_exceptions,
+        status as fastapi_status,
+    )
     from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
     HAS_FASTAPI = True
 except ImportError:
     HAS_FASTAPI = False
 
-from typing import Annotated, AsyncGenerator
+from collections.abc import AsyncGenerator
+from typing import Annotated
 
 from ballista_sdk.adapters.primitives import ArtifactReference
 from ballista_sdk.api.v1 import Environment, EnvironmentTier, ResourceInstance

@@ -67,13 +67,13 @@ async def test_resolve_artifact_not_found(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter], subtests: pytest.Subtests
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    for artifact_reference in [
+    for artifact_ref in [
         ArtifactReference(project_name="other_project", artifact_name="server", version="18.1"),
         ArtifactReference(project_name="postgres", artifact_name="not_the_server", version="18.1"),
         ArtifactReference(project_name="postgres", artifact_name="server", version="18.0"),
     ]:
-        with subtests.test(artifact_reference=artifact_reference), pytest.raises(ArtifactNotFound):
-            await infrastructure_adapter.resolve_artifact_reference(environment, artifact_reference)
+        with subtests.test(artifact_ref=artifact_ref), pytest.raises(ArtifactNotFound):
+            await infrastructure_adapter.resolve_artifact_reference(environment, artifact_ref)
 
 
 async def test_resolve_resource(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
@@ -82,7 +82,7 @@ async def test_resolve_resource(environment_with_infrastructure_adapter: tuple[E
     resolved = await infrastructure_adapter.resolve_resource_requirement(environment, requirement)
 
     assert resolved.provided_resource.name == "database"
-    assert resolved.artifact_reference == ArtifactReference(
+    assert resolved.artifact_ref == ArtifactReference(
         project_name="postgres", artifact_name="resource-providers", version="18.1"
     )
 
@@ -108,9 +108,7 @@ async def test_resolve_service(
     resolved = await infrastructure_adapter.resolve_service_requirement(environment, requirement)
 
     assert resolved.provided_service.name == "postgres"
-    assert resolved.artifact_reference == ArtifactReference(
-        project_name="postgres", artifact_name="server", version="18.1"
-    )
+    assert resolved.artifact_ref == ArtifactReference(project_name="postgres", artifact_name="server", version="18.1")
 
     for requirement in [
         ServiceRequirement.model_validate({"mysql": {"server": "postgres"}}),
@@ -138,21 +136,21 @@ async def test_list_artifacts(environment_with_infrastructure_adapter: tuple[Env
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
     artifacts = list(await infrastructure_adapter.list_artifacts(environment))
 
-    assert artifacts
+    assert len(artifacts) > 0
 
 
 async def test_list_bolts(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
     bolts = list(await infrastructure_adapter.list_bolts(environment))
 
-    assert bolts
+    assert len(bolts) > 0
 
 
 async def test_list_projects(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
     projects = list(await infrastructure_adapter.list_projects(environment, project_names=["postgres"]))
 
-    assert projects
+    assert len(projects) > 0
 
     for project in projects:
         assert project is not None
@@ -167,14 +165,14 @@ async def test_list_provided_resources(
         await infrastructure_adapter.list_provided_resources(environment, project_names=["postgres"])
     )
 
-    assert provided_resources
+    assert len(provided_resources) > 0
 
     for provided_resource in provided_resources:
         assert provided_resource is not None
         assert provided_resource.provided_resource.name == "database"
-        assert provided_resource.artifact_reference.project_name == "postgres"
-        assert provided_resource.artifact_reference.artifact_name in {"server", "resource-providers"}
-        assert provided_resource.artifact_reference.version == "18.1"
+        assert provided_resource.artifact_ref.project_name == "postgres"
+        assert provided_resource.artifact_ref.artifact_name in {"server", "resource-providers"}
+        assert provided_resource.artifact_ref.version == "18.1"
 
 
 async def test_list_provided_services(
@@ -185,13 +183,13 @@ async def test_list_provided_services(
         await infrastructure_adapter.list_provided_services(environment, project_names=["postgres"])
     )
 
-    assert provided_services
+    assert len(provided_services) > 0
 
     for provided_service in provided_services:
         assert provided_service is not None
-        assert provided_service.artifact_reference.project_name == "postgres"
-        assert provided_service.artifact_reference.artifact_name in {"server", "resource-providers"}
-        assert provided_service.artifact_reference.version == "18.1"
+        assert provided_service.artifact_ref.project_name == "postgres"
+        assert provided_service.artifact_ref.artifact_name in {"server", "resource-providers"}
+        assert provided_service.artifact_ref.version == "18.1"
 
 
 async def test_list_resource_requirements(
@@ -202,16 +200,17 @@ async def test_list_resource_requirements(
         await infrastructure_adapter.list_resource_requirements(environment, project_names=["test-app"])
     )
 
-    assert required_resources
+    assert len(required_resources) > 0
 
-    for artifact_reference, provided_resource_reference, resource_status in required_resources:
-        assert artifact_reference and provided_resource_reference and resource_status
-        assert artifact_reference.project_name in {"test-app"}
-        assert artifact_reference.artifact_name in {"api"}
-        assert artifact_reference.version == "1.0.0"
+    for artifact_ref, provided_resource_ref, resource_status in required_resources:
+        assert artifact_ref.project_name in {"test-app"}
+        assert artifact_ref.artifact_name in {"api"}
+        assert artifact_ref.version == "1.0.0"
 
-        assert provided_resource_reference.project_name in {"postgres"}
-        assert provided_resource_reference.resource_name in {"database"}
+        assert provided_resource_ref.project_name in {"postgres"}
+        assert provided_resource_ref.resource_name in {"database"}
+
+        assert resource_status is not ResourceStatus.NOT_FOUND
 
 
 async def test_list_service_requirements(
@@ -222,20 +221,16 @@ async def test_list_service_requirements(
         await infrastructure_adapter.list_service_requirements(environment, project_names=["test-app"])
     )
 
-    assert required_services
+    assert len(required_services) > 0
 
-    for (
-        artifact_reference,
-        provided_service_reference,
-    ) in required_services:
-        assert artifact_reference and provided_service_reference
-        assert artifact_reference.project_name in {"test-app"}
-        assert artifact_reference.artifact_name in {"api"}
-        assert artifact_reference.version == "1.0.0"
+    for artifact_ref, provided_service_ref in required_services:
+        assert artifact_ref.project_name in {"test-app"}
+        assert artifact_ref.artifact_name in {"api"}
+        assert artifact_ref.version == "1.0.0"
 
-        assert provided_service_reference.project_name in {"postgres"}
-        assert provided_service_reference.artifact_name in {"server"}
-        assert provided_service_reference.service_name in {"postgres"}
+        assert provided_service_ref.project_name in {"postgres"}
+        assert provided_service_ref.artifact_name in {"server"}
+        assert provided_service_ref.service_name in {"postgres"}
 
 
 @pytest.mark.unit
@@ -314,7 +309,7 @@ async def test_pair_resource_settings(
                 (
                     BoundResourceSetting(
                         ArtifactReference("resource-provider", "dependent", "1"),
-                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource_ref,
                         resolved_postgres_database_resource.provided_resource.configs[0],
                         resource,
                         "DIFFERENT_NAME",
@@ -324,7 +319,7 @@ async def test_pair_resource_settings(
                 (
                     BoundResourceSetting(
                         ArtifactReference("resource-provider", "dependent", "1"),
-                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource_ref,
                         resolved_postgres_database_resource.provided_resource.secrets[0],
                         resource,
                     ),
@@ -333,7 +328,7 @@ async def test_pair_resource_settings(
                 (
                     BoundResourceSetting(
                         ArtifactReference("resource-provider", "dependent", "1"),
-                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource_ref,
                         resolved_postgres_database_resource.provided_resource.secrets[1],
                         resource,
                     ),
@@ -359,7 +354,7 @@ async def test_pair_resource_settings(
                 (
                     BoundResourceSetting(
                         ArtifactReference("simple", "api", "1"),
-                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource_ref,
                         resolved_postgres_database_resource.provided_resource.configs[0],
                         resource,
                         "ALIASED_DATABASE",
@@ -369,7 +364,7 @@ async def test_pair_resource_settings(
                 (
                     BoundResourceSetting(
                         ArtifactReference("simple", "api", "1"),
-                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource_ref,
                         resolved_postgres_database_resource.provided_resource.secrets[0],
                         resource,
                     ),
@@ -378,7 +373,7 @@ async def test_pair_resource_settings(
                 (
                     BoundResourceSetting(
                         ArtifactReference("simple", "api", "1"),
-                        resolved_postgres_database_resource.provided_resource_reference,
+                        resolved_postgres_database_resource.provided_resource_ref,
                         resolved_postgres_database_resource.provided_resource.secrets[1],
                         resource,
                     ),

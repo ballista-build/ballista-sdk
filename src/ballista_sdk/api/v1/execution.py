@@ -86,8 +86,8 @@ class ExternalizedServiceParameters(BaseModel, frozen=True):
     path: str | None = None
     """External path."""
 
-    secure: bool = False
-    """Secure connection."""
+    use_tls: bool = False
+    """Connection uses TLS."""
 
 
 class ScalingExecutionParameters(BaseModel, frozen=True):

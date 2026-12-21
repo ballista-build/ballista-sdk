@@ -24,10 +24,10 @@ def resolved_postgres_database_resource(postgres_bolt: Bolt) -> ResolvedProvided
     assert artifact.execution
 
     return ResolvedProvidedResource(
-        artifact.execution.provides.resources[0],
         ArtifactReference(
             project_name=postgres_bolt.project, artifact_name=artifact.name, version=postgres_bolt.version
         ),
+        artifact.execution.provides.resources[0],
     )
 
 

@@ -21,7 +21,7 @@ artifacts:
             title: Root Username
             type: string
           - alias: POSTGRES_PASSWORD
-            description: "Password for the default/root login"
+            description: "Password for the default/root login."
             title: Root Password
             name: password
             type: string

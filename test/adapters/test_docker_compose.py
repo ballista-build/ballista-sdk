@@ -32,7 +32,7 @@ def simple_docker_compose_project():
                         "artifact-project": "simple",
                         "artifact-version": "1",
                         "resource-project": "postgres",
-                        "resource-instance-json": '{"alias":{"name":"ALIASED_DATABASE","host":"RENAMED_HOST","port":"OTHER_PORT","secure":"RETITLED_SECURE"},"name":"testdatabase"}',
+                        "resource-instance-json": '{"alias":{"name":"ALIASED_DATABASE","host":"RENAMED_HOST","port":"OTHER_PORT","use_tls":"RETITLED_USE_TLS"},"name":"testdatabase"}',
                         "resource-name": "database",
                     },
                     "type": "ballista",
@@ -53,12 +53,12 @@ def simple_docker_compose_project():
                 },
                 environment={
                     "HTTP_SERVICE_HOST": "test.ballista.build",
-                    "HTTP_SERVICE_PATH": "/",
-                    "HTTP_SERVICE_SECURE": "false",
+                    "HTTP_SERVICE_PATH": "",
                     "HTTP_SERVICE_PORT": "80",
+                    "HTTP_SERVICE_USE_TLS": "false",
                     "RENAMED_HOST": "postgres",
                     "OTHER_PORT": "5432",
-                    "RETITLED_SECURE": "false",
+                    "RETITLED_USE_TLS": "false",
                 },
                 env_file=[
                     {"format": "raw", "path": "simple-api-configs.env", "required": False},
@@ -102,9 +102,9 @@ def small_app_docker_compose_project() -> DockerComposeProject:
                 container_name="small-app-backend",
                 environment={
                     "API_SERVICE_HOST": "test.ballista.build",
-                    "API_SERVICE_PATH": "/",
+                    "API_SERVICE_PATH": "",
                     "API_SERVICE_PORT": "8000",
-                    "API_SERVICE_SECURE": "false",
+                    "API_SERVICE_USE_TLS": "false",
                 },
                 deploy={
                     "resources": {"limits": {"memory": "1.0g"}, "reservations": {"cpus": "0.25", "memory": "0.1g"}}
@@ -124,12 +124,13 @@ def small_app_docker_compose_project() -> DockerComposeProject:
                 },
                 environment={
                     "HTTP_SERVICE_HOST": "test.ballista.build",
-                    "HTTP_SERVICE_PATH": "/",
+                    "HTTP_SERVICE_PATH": "",
                     "HTTP_SERVICE_PORT": "80",
-                    "HTTP_SERVICE_SECURE": "false",
+                    "HTTP_SERVICE_USE_TLS": "false",
                     "ALIASED_HOST": "api",
+                    "ALIASED_PATH": "",
                     "ALIASED_PORT": "8000",
-                    "ALIASED_SECURE": "false",
+                    "ALIASED_USE_TLS": "false",
                 },
                 image="hello-world:latest",
                 networks={
@@ -158,7 +159,7 @@ def resource_provider_docker_compose_project():
                         "artifact-name": "dependent",
                         "artifact-project": "resource-provider",
                         "artifact-version": "1",
-                        "resource-instance-json": '{"alias":{"name":"DIFFERENT_NAME","host":"DIFFERENT_HOST","port":"DIFFERENT_PORT","secure":"DIFFERENT_SECURE"},"name":"mine"}',
+                        "resource-instance-json": '{"alias":{"name":"DIFFERENT_NAME","host":"DIFFERENT_HOST","port":"DIFFERENT_PORT","use_tls":"DIFFERENT_USE_TLS"},"name":"mine"}',
                         "resource-name": "resource",
                         "resource-project": "resource-provider",
                     },
@@ -178,7 +179,7 @@ def resource_provider_docker_compose_project():
                         "reservations": {"cpus": "0.25", "memory": "0.1g"},
                     }
                 },
-                environment={"DIFFERENT_HOST": "postgres", "DIFFERENT_PORT": "5432", "DIFFERENT_SECURE": "false"},
+                environment={"DIFFERENT_HOST": "postgres", "DIFFERENT_PORT": "5432", "DIFFERENT_USE_TLS": "false"},
                 env_file=[
                     {"format": "raw", "path": "resource-provider-dependent-configs.env", "required": False},
                     {"format": "raw", "path": "resource-provider-dependent-secrets.env", "required": True},
@@ -198,10 +199,10 @@ def resource_provider_docker_compose_project():
                 environment={
                     "POSTGRES_SERVER_POSTGRES_HOST": "postgres",
                     "POSTGRES_SERVER_POSTGRES_PORT": "5432",
-                    "POSTGRES_SERVER_POSTGRES_SECURE": "false",
+                    "POSTGRES_SERVER_POSTGRES_USE_TLS": "false",
                     "REST_SERVICE_HOST": "test.ballista.build",
-                    "REST_SERVICE_PATH": "/",
-                    "REST_SERVICE_SECURE": "false",
+                    "REST_SERVICE_PATH": "",
+                    "REST_SERVICE_USE_TLS": "false",
                     "REST_SERVICE_PORT": "8000",
                 },
                 env_file=[

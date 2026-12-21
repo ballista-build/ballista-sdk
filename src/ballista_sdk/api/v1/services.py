@@ -17,8 +17,15 @@ class ProvidedService(BaseNamedModel):
 
     grpc: Annotated[int | None, Field(description="GRPC service available on specified port.")] = None
     http: Annotated[int | None, Field()] = None
-    secure: Annotated[bool, Field(description="Indicates a secure connection is expected.")] = False
     tcp: Annotated[int | None, Field()] = None
+    use_tls: Annotated[bool, Field(description="Indicates connection should use TLS.")] = False
+
+    @property
+    def service_path(self) -> str | None:
+        if self.http:
+            return ""
+
+        return None
 
     @property
     def service_port(self) -> int:
@@ -44,13 +51,16 @@ class VirtualProvidedService(BaseModel):
 
     artifact: str
     ipv4_address: str
+    # TODO: IPV6 someday
+    # ipv6_address: str
     service: ProvidedService
 
 
 class ServiceAliases(BaseModel):
-    host: AliasField = None
-    port: AliasField = None
-    secure: AliasField = None
+    host: Annotated[str | None, AliasField] = None
+    path: Annotated[str | None, AliasField] = None
+    port: Annotated[str | None, AliasField] = None
+    use_tls: Annotated[str | None, AliasField] = None
 
 
 class ServiceInstance(BaseModel):
@@ -73,8 +83,9 @@ class ServiceRequirement(BaseOneOfModel):
             service:
                 alias:
                     host: ALIASED_HOST
+                    path: ALIASED_PATH
                     port: ALIASED_PORT
-                    secure: ALIASED_SECURE
+                    use_tls: ALIASED_USE_TLS
     ```
     """
 

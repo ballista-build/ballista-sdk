@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, ClassVar, Protocol, Self, Sequence
+from typing import Any, ClassVar, Protocol, Self
 
-from ballista_sdk.adapters.infrastructure import InfrastructureAdapter
+from ballista_sdk.adapters.infrastructure import (
+    InfrastructureAdapter,
+    create_context_from_provided_services,
+    create_context_from_service_requirements,
+    service_requirements_from_provided_resource,
+)
 from ballista_sdk.adapters.primitives import (
     ArtifactReference,
     ProvidedResourceReference,
@@ -23,7 +29,6 @@ from ballista_sdk.api.v1 import (
     ExecutionParameters,
     HealthcheckProbe,
     ProvidedService,
-    ServiceRequirement,
     Setting,
     VolumeExecutionParameters,
     VolumeRequirement,
@@ -32,10 +37,6 @@ from ballista_sdk.api.v1 import (
 from . import primitives
 from .environments import KubernetesEnvironmentConfig
 from .primitives import KubernetesMetadata, KubernetesMetadataLabels, KubernetesResource
-
-
-def envvarize(*values: str) -> str:
-    return "_".join([v.upper().replace("-", "_") for v in values])
 
 
 def generate_environment_labels(environment: Environment) -> KubernetesMetadataLabels:
@@ -106,8 +107,8 @@ def generate_artifact_kubernetes_name(
         return f"{bolt.project}-{artifact.name}" + (f"-{name}" if name else "")
 
 
-def generate_artifact_settings_refname(artifact_reference: ArtifactReference) -> str:
-    return f"{artifact_reference.project_name}-{artifact_reference.artifact_name}"
+def generate_artifact_settings_refname(artifact_ref: ArtifactReference) -> str:
+    return f"{artifact_ref.project_name}-{artifact_ref.artifact_name}"
 
 
 def generate_resource_settings_refname(resource_reference: ProvidedResourceReference) -> str:
@@ -171,10 +172,10 @@ class KubernetesInfrastructureAdapter[E: Environment = Environment](Infrastructu
         elif env not in container_spec["envFrom"]:
             container_spec["envFrom"].append(env)
 
-    def add_artifact_setting(self, container: dict, artifact_reference: ArtifactReference, setting: Setting):
+    def _add_artifact_setting(self, container: dict, artifact_ref: ArtifactReference, setting: Setting):
         """Add an Artifact-specific setting into a PodSpec container."""
         self._add_setting_reference(
-            container, generate_artifact_settings_refname(artifact_reference), setting.sensitive, setting.sensitive
+            container, generate_artifact_settings_refname(artifact_ref), setting.sensitive, setting.sensitive
         )
 
     def generate_bolt_resources(
@@ -372,7 +373,7 @@ def _generate_deployment(
     resource_providers: dict[ProvidedResourceReference, ResolvedProvidedResource],
     service_providers: dict[ProvidedServiceReference, ResolvedProvidedService],
 ) -> list[KubernetesResource]:
-    artifact_reference = ArtifactReference(bolt.project, artifact.name, bolt.version)
+    artifact_ref = ArtifactReference(bolt.project, artifact.name, bolt.version)
 
     metadata = generate_artifact_metadata(environment, environment_config, bolt, artifact)
 
@@ -400,117 +401,58 @@ def _generate_deployment(
     if pod_resources["requests"] or pod_resources["limits"]:
         container["resources"] = pod_resources
 
+    service_requirements = artifact_execution.requires.services.copy()
+    #
     # Required Resources
+    #
     resource_settings: list[Setting] = []
-    resource_service_requirements = []
     for resource_requirement in artifact_execution.requires.resources:
-        provided_resource_reference = ProvidedResourceReference(
+        provided_resource_ref = ProvidedResourceReference(
             resource_requirement.project_name, resource_requirement.resource_name
         )
-        provided_resource, provider_artifact_reference = resource_providers[provided_resource_reference]
+        _, provided_resource = resource_providers[provided_resource_ref]
 
-        resource_settings.extend(provided_resource.configs)
-        resource_settings.extend(provided_resource.secrets)
+        # Build up all the resource settings with minimal function calls.
+        resource_settings.extend(provided_resource.configs + provided_resource.secrets)
 
-        prefix = provided_resource.prefix
-        aliases = resource_requirement.resource_instance.alias
+        if provided_resource.linked.services:
+            service_requirements.extend(
+                service_requirements_from_provided_resource(provided_resource, resource_requirement)
+            )
 
-        # Re-alias the linked services
-        resource_service_requirements.extend(
-            [
-                ServiceRequirement.model_validate(
-                    {
-                        service_requirement.project_name: {
-                            service_requirement.artifact_name: {
-                                service_requirement.service_name: {
-                                    "alias": {
-                                        "host": aliases.get("host", f"{prefix}_HOST"),
-                                        "port": aliases.get("port", f"{prefix}_PORT"),
-                                        "secure": aliases.get("secure", f"{prefix}_SECURE"),
-                                    }
-                                }
-                            }
-                        }
-                    }
-                )
-                for service_requirement in provided_resource.linked.services
-            ]
-        )
-
+    # Add the artifact configs, artifact secrets, and all the resource settings.
     [
-        adapter.add_artifact_setting(container, artifact_reference, s)
+        adapter._add_artifact_setting(container, artifact_ref, s)
         for s in artifact_execution.requires.configs + artifact_execution.requires.secrets + resource_settings
     ]
 
+    #
     # Required Services
-    for service_requirement in artifact_execution.requires.services + resource_service_requirements:
-        provided_service_reference = ProvidedServiceReference(
-            service_requirement.project_name, service_requirement.artifact_name, service_requirement.service_name
-        )
-        provided_service, provider_artifact_reference, provided_service_host = service_providers[
-            provided_service_reference
-        ]
-        port_service = provided_service.grpc or provided_service.http or provided_service.tcp
-        if not port_service:
-            # WTF is it?
-            continue
+    #
+    env.update(create_context_from_service_requirements(service_requirements, service_providers))
 
-        prefix = (
-            provider_artifact_reference.project_name,
-            provider_artifact_reference.artifact_name,
-            provided_service.name,
-        )
-        service_instance = service_requirement.service_instance
-        host_key = (service_instance.alias.host,) if service_instance.alias.host else prefix + ("host",)
-        port_key = (service_instance.alias.port,) if service_instance.alias.port else prefix + ("port",)
-        secure_key = (service_instance.alias.secure,) if service_instance.alias.secure else prefix + ("secure",)
-
-        env.update(
-            {
-                envvarize(*host_key): provided_service_host,
-                envvarize(*port_key): str(port_service),
-                envvarize(*secure_key): "true" if provided_service.secure else "false",
-            }
-        )
-
+    #
     # Provided Services
-    services_added = {}
-    for service in artifact_execution.provides.services:
-        service_port = service.grpc or service.http or service.tcp
-        if service_port is None:
-            # TODO: WTF is it, then? Probably need a better abstraction haha
-            continue
+    #
+    provided_services = {service.name: service for service in artifact_execution.provides.services}
+    if ports := [{"containerPort": s.service_port, "name": s.name} for s in provided_services.values()]:
+        container["ports"] = ports
 
-        services_added[service.name] = service
+    env.update(
+        create_context_from_provided_services(
+            provided_services.values(), artifact_execution_parameters.external_services
+        )
+    )
 
-        prefix = (service.name, "service")
-        host = "localhost"
-        path = "/"
-        secure = service.secure
-        container["ports"] = container.get("ports", []) + [{"containerPort": service_port, "name": service.name}]
-        env[envvarize(*prefix, "port")] = str(service_port)
-
-        external_service_parameters = artifact_execution_parameters.external_services.get(service.name)
-        if external_service_parameters and external_service_parameters.host:
-            host = external_service_parameters.host
-            if external_service_parameters.path:
-                path = external_service_parameters.path
-            if external_service_parameters.secure:
-                # Only set this if true; no downgrading to insecure.
-                secure = external_service_parameters.secure
-
-        env[envvarize(*prefix, "host")] = host
-        env[envvarize(*prefix, "secure")] = "true" if secure else "false"
-        if service.http:
-            env[envvarize(*prefix, "path")] = path
-
-    # Healthchecks; processed after Provided Services since they can refer to them
+    #
+    # Provided Healthchecks
+    #
     if healthchecks := artifact_execution.provides.healthchecks:
-        if healthchecks.alive and (liveness_probe := _generate_probe(healthchecks.alive, services_added)):
+        if healthchecks.alive and (liveness_probe := _generate_probe(healthchecks.alive, provided_services)):
             container["livenessProbe"] = liveness_probe
-        if healthchecks.ready and (readiness_probe := _generate_probe(healthchecks.ready, services_added)):
+        if healthchecks.ready and (readiness_probe := _generate_probe(healthchecks.ready, provided_services)):
             container["readinessProbe"] = readiness_probe
-        if healthchecks.started and (startup_probe := _generate_probe(healthchecks.started, services_added)):
+        if healthchecks.started and (startup_probe := _generate_probe(healthchecks.started, provided_services)):
             container["startupProbe"] = startup_probe
 
     if env:
@@ -628,7 +570,7 @@ def _generate_services(
                     "selector": generate_artifact_selector_labels(environment, bolt, artifact),
                     "ports": [
                         {
-                            "port": provided_service.grpc or provided_service.http or provided_service.tcp,
+                            "port": provided_service.service_port,
                             "name": provided_service.name,
                             "targetPort": provided_service.name,
                         }

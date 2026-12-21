@@ -22,8 +22,9 @@ artifacts:
                 api:
                   alias:
                     host: ALIASED_HOST
+                    path: ALIASED_PATH
                     port: ALIASED_PORT
-                    secure: ALIASED_SECURE
+                    use_tls: ALIASED_USE_TLS
     type:
       docker_image:
         image: "hello-world:latest"

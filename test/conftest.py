@@ -49,7 +49,7 @@ def fixture_bolt_v1(request, fixture_bolts: Callable[[str], Bolt]) -> Bolt:
 
 
 @pytest.fixture(scope="session")
-def artifact_reference() -> ArtifactReference:
+def artifact_ref() -> ArtifactReference:
     return ArtifactReference(project_name="simple", artifact_name="api", version="1")
 
 
