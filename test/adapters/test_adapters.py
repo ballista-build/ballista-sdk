@@ -3,7 +3,12 @@ from unittest import mock
 import pytest
 
 from ballista_sdk.adapters import InfrastructureAdapter
-from ballista_sdk.adapters.exceptions import ArtifactNotFound, ProvidedResourceNotFound, ProvidedServiceNotFound
+from ballista_sdk.adapters.exceptions import (
+    ArtifactNotFound,
+    ProvidedResourceNotFound,
+    ProvidedServiceNotFound,
+    ResourceNotFound,
+)
 from ballista_sdk.adapters.infrastructure import (
     ArtifactReference,
     ResolvedProvidedResource,
@@ -11,7 +16,7 @@ from ballista_sdk.adapters.infrastructure import (
     pair_resource_settings_with_values,
     transport_resource_provider,
 )
-from ballista_sdk.adapters.primitives import BoundArtifactSetting, BoundResourceSetting
+from ballista_sdk.adapters.primitives import BoundArtifactSetting, BoundResourceSetting, ProvidedResourceReference
 from ballista_sdk.adapters.resources.transports import ResourceProviderTransport, RESTResourceProviderTransport
 from ballista_sdk.api.v1 import (
     Bolt,
@@ -202,15 +207,13 @@ async def test_list_resource_requirements(
 
     assert len(required_resources) > 0
 
-    for artifact_ref, provided_resource_ref, resource_status in required_resources:
+    for artifact_ref, provided_resource_ref in required_resources:
         assert artifact_ref.project_name in {"test-app"}
         assert artifact_ref.artifact_name in {"api"}
         assert artifact_ref.version == "1.0.0"
 
         assert provided_resource_ref.project_name in {"postgres"}
         assert provided_resource_ref.resource_name in {"database"}
-
-        assert resource_status is not ResourceStatus.NOT_FOUND
 
 
 async def test_list_service_requirements(
@@ -288,7 +291,10 @@ async def test_pair_resource_settings(
     transport.get_resource_status = mock.AsyncMock()
 
     # Test provisioning
-    transport.get_resource_status.return_value = (ResourceStatus.NOT_FOUND, ResourceAccess.NONE, None)
+    def _get_resource_status(environment, artifact_ref, resource):
+        raise ResourceNotFound(artifact_ref, ProvidedResourceReference("project", "resource"), resource)
+
+    transport.get_resource_status.side_effect = _get_resource_status
 
     if fixture_bolt_v1.project == "resource-provider":
         artifact = fixture_bolt_v1.artifacts[1]

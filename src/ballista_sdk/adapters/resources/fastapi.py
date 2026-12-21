@@ -22,7 +22,7 @@ from typing import Annotated
 from ballista_sdk.adapters.primitives import ArtifactReference
 from ballista_sdk.api.v1 import Environment, EnvironmentTier, ResourceInstance
 
-from ..exceptions import ResourceAlreadyExists, ResourceNotFound
+from ..exceptions import ResourceAlreadyExists, ResourceHasDependents, ResourceNotFound
 from .provider import (
     ResourceAccess,
     ResourceProvider,
@@ -33,6 +33,7 @@ from .pydantic import (
     ListResourcesResponseItem,
     ResourceProviderStatusResponse,
     ResourceStatusResponse,
+    TriggersReprovisionResponse,
     WriteResourceResponse,
 )
 
@@ -123,12 +124,14 @@ def resource_provider_to_apirouter[R: ResourceInstance](
         resource: Annotated[resource_instance_type, Query()],
         response: Response,
     ) -> ResourceStatusResponse:
-        status, access, message = await resource_provider.get_resource_status(environment, artifact, resource)
+        try:
+            access, status, message = await resource_provider.get_resource_status(environment, artifact, resource)
 
-        if status == ResourceStatus.NOT_FOUND:
+            if status != ResourceStatus.AVAILABLE:
+                response.status_code = fastapi_status.HTTP_503_SERVICE_UNAVAILABLE
+
+        except ResourceNotFound[R] as e:
             response.status_code = fastapi_status.HTTP_404_NOT_FOUND
-        elif status != ResourceStatus.AVAILABLE:
-            response.status_code = fastapi_status.HTTP_503_SERVICE_UNAVAILABLE
 
         return ResourceStatusResponse(status=status, access=access, detail=message)
 
@@ -145,6 +148,18 @@ def resource_provider_to_apirouter[R: ResourceInstance](
         except ResourceAlreadyExists as e:
             raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_409_CONFLICT, detail=str(e))
 
+    @resource_router.put("/reprovision")
+    async def triggers_reprovision(
+        environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type
+    ) -> TriggersReprovisionResponse:
+        try:
+            check = await resource_provider.triggers_reprovision(environment, artifact, resource)
+
+            return TriggersReprovisionResponse(triggers_reprovision=check)
+
+        except ResourceNotFound[R] as e:
+            raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))
+
     @resource_router.put("")
     async def update_resource(
         environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type
@@ -159,7 +174,16 @@ def resource_provider_to_apirouter[R: ResourceInstance](
 
     @resource_router.delete("")
     async def destroy_resource(environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type):
-        pass
+        try:
+            access, status, message = await resource_provider.destroy_resource(environment, artifact, resource)
+
+            return ResourceStatusResponse(status=status, access=access, detail=message)
+
+        except ResourceNotFound[R] as e:
+            raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))
+
+        except ResourceHasDependents[R] as e:
+            raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_409_CONFLICT, detail=str(e))
 
     provider_router.include_router(resource_router)
 

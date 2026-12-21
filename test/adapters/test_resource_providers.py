@@ -28,90 +28,96 @@ class MockResourceProvider(ResourceProvider):
     project_name: str
     resource_name: str
 
-    _resources: dict[tuple[str, str, str], tuple[ResourceStatus, ResourceAccess]] = field(
+    _resources: dict[tuple[str, str, str], tuple[ResourceAccess, ResourceStatus]] = field(
         default_factory=dict, init=False
     )
 
+    @property
+    def provided_resource_ref(self) -> ProvidedResourceReference:
+        return ProvidedResourceReference(self.project_name, self.resource_name)
+
     def _get_key(
-        self, environment: Environment, artifact: ArtifactReference, resource: ResourceInstance
+        self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
     ) -> tuple[str, str, str]:
-        return environment.name, artifact.project_name, artifact.artifact_name
+        return environment.name, artifact_ref.project_name, artifact_ref.artifact_name
 
     async def get_status(self, environment: Environment) -> tuple[ResourceProviderStatus, str | None]:
         return ResourceProviderStatus.AVAILABLE, None
 
     async def get_resource_status(
-        self, environment: Environment, artifact: ArtifactReference, resource: ResourceInstance
-    ) -> tuple[ResourceStatus, ResourceAccess, str | None]:
-        key = self._get_key(environment, artifact, resource)
+        self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
+    ) -> tuple[ResourceAccess, ResourceStatus, str | None]:
+        key = self._get_key(environment, artifact_ref, resource)
 
-        status, access = self._resources.get(key, (ResourceStatus.NOT_FOUND, ResourceAccess.NONE))
-        return status, access, None
+        if key in self._resources:
+            access, status = self._resources[key]
+
+            return access, status, None
+
+        raise ResourceNotFound(artifact_ref, self.provided_resource_ref, resource)
 
     async def list_resources(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         *,
         page_number: int,
         page_size: int,
         resource: ResourceInstance | None = None,
         minimum_access: ResourceAccess = ResourceAccess.NONE,
-    ) -> AsyncIterable[tuple[ResourceInstance, ResourceStatus, ResourceAccess, str | None]]:
+    ) -> AsyncIterable[tuple[ResourceInstance, ResourceAccess, ResourceStatus, str | None]]:
         for (environment_name, artifact_project_name, artifact_name), (status, access) in self._resources.items():
             if (
                 environment_name == environment.name
-                and artifact_project_name == artifact.project_name
-                and artifact_name == artifact.artifact_name
+                and artifact_project_name == artifact_ref.project_name
+                and artifact_name == artifact_ref.artifact_name
             ):
                 yield ResourceInstance(), status, access, None
 
     async def provision_resource(
-        self, environment: Environment, artifact: ArtifactReference, resource: ResourceInstance
+        self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
     ) -> tuple[ResourceAccess, dict[str, SettingValue], dict[str, SettingValue]]:
-        key = self._get_key(environment, artifact, resource)
+        key = self._get_key(environment, artifact_ref, resource)
         if key in self._resources:
-            raise ResourceAlreadyExists(
-                artifact, ProvidedResourceReference(self.project_name, self.resource_name), resource
-            )
+            raise ResourceAlreadyExists(artifact_ref, self.provided_resource_ref, resource)
 
         access = ResourceAccess.OWNER
-        self._resources[key] = (ResourceStatus.PROVISIONING, access)
+        self._resources[key] = (access, ResourceStatus.PROVISIONING)
 
         return access, {}, {}
 
     async def update_resource(
-        self, environment: Environment, artifact: ArtifactReference, resource: ResourceInstance
+        self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
     ) -> tuple[ResourceAccess, dict[str, SettingValue], dict[str, SettingValue]]:
-        key = self._get_key(environment, artifact, resource)
+        key = self._get_key(environment, artifact_ref, resource)
 
         if found_resource := self._resources.get(key):
-            return found_resource[1], {}, {}
+            return found_resource[0], {}, {}
 
-        raise ResourceNotFound(artifact, ProvidedResourceReference(self.project_name, self.resource_name), resource)
+        raise ResourceNotFound(artifact_ref, self.provided_resource_ref, resource)
 
     async def triggers_reprovision(
-        self, environment: Environment, artifact: ArtifactReference, resource: ResourceInstance
+        self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
     ) -> bool:
         return False
 
     async def destroy_resource(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         resource: ResourceInstance,
         *,
         force: bool = False,
     ):
-        key = self._get_key(environment, artifact, resource)
+        key = self._get_key(environment, artifact_ref, resource)
         if not (found_resource := self._resources.get(key)):
-            raise ResourceNotFound(artifact, ProvidedResourceReference(self.project_name, self.resource_name), resource)
+            raise ResourceNotFound(artifact_ref, self.provided_resource_ref, resource)
 
-        status, access = found_resource
+        access, status = found_resource
         if status not in _DESTROYABLE_STATUS:
             raise ValueError()
 
-        self._resources[key] = (ResourceStatus.DESTROYING, access)
+        self._resources[key] = (access, ResourceStatus.DESTROYING)
 
     def _shim_finish_provision(
         self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
@@ -120,9 +126,9 @@ class MockResourceProvider(ResourceProvider):
         if not (found_resource := self._resources.get(key)):
             return
 
-        status, access = found_resource
+        access, status = found_resource
         if status == ResourceStatus.PROVISIONING:
-            self._resources[key] = (ResourceStatus.AVAILABLE, access)
+            self._resources[key] = (access, ResourceStatus.AVAILABLE)
 
     def _shim_finish_destroy(
         self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
@@ -131,7 +137,7 @@ class MockResourceProvider(ResourceProvider):
         if not (found_resource := self._resources.get(key)):
             return
 
-        if found_resource[0] == ResourceStatus.DESTROYING:
+        if found_resource[1] == ResourceStatus.DESTROYING:
             del self._resources[key]
 
 
@@ -151,10 +157,9 @@ async def test_resource_provision(
     environment: Environment,
     test_resource_provider: MockResourceProvider,
 ):
-    # Doesn't exist yet; status should be NOT_FOUND and access should be NONE
-    status, access, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
-    assert status == ResourceStatus.NOT_FOUND, "Resource status before provision should be NOT_FOUND"
-    assert access == ResourceAccess.NONE, "Resource access before provision should be NONE"
+    # Doesn't exist yet.
+    with pytest.raises(ResourceNotFound):
+        await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
 
     # Should not appear in the list of resources for an Artifact
     resources = [
@@ -167,7 +172,7 @@ async def test_resource_provision(
     assert provisioned_access in _VALID_RESOURCE_ACCESS, "Provisioned resource access should not be NONE"
 
     # Resource status should be PROVISIONING and access should not be NONE
-    status, access, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
+    access, status, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
     assert status == ResourceStatus.PROVISIONING, "Resource status immediately after provision should be PROVISIONING"
     assert access in _VALID_RESOURCE_ACCESS, "Resource access immediately after provision should not be NONE"
     assert access == provisioned_access, "Resource accesss immediately after provision should match provisioned access"
@@ -177,7 +182,7 @@ async def test_resource_provision(
     test_resource_provider._shim_finish_provision(environment, artifact_ref, resource)
 
     # Resource status should be AVAILABLE
-    status, access, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
+    access, status, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
     assert status == ResourceStatus.AVAILABLE, "Resource status after provision not AVAILABLE"
     assert access in _VALID_RESOURCE_ACCESS, "Resource status after provision is NONE"
     assert access == provisioned_access, "Resource status after provision doesn't match provisioned access"
@@ -241,7 +246,7 @@ async def test_resource_destroy(
     await test_resource_provider.destroy_resource(environment, artifact_ref, resource)
 
     # While resource is being destroyed, status should be DESTROYING and access should not be NONE
-    status, access, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
+    access, status, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
     assert status == ResourceStatus.DESTROYING, "Resource status immediately after destroy should be DESTROYING"
     assert access in _VALID_RESOURCE_ACCESS, "Resource access immediately after destroy should not be NONE"
     assert access == provisioned_access, "Resource access immediately after destroy should match provisioned access"
@@ -249,10 +254,9 @@ async def test_resource_destroy(
     # sneaky; finish destroying
     test_resource_provider._shim_finish_destroy(environment, artifact_ref, resource)
 
-    # After destruction, status should be NOT_FOUND and access should be NONE
-    status, access, _ = await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
-    assert status == ResourceStatus.NOT_FOUND, "Resource status after destroy should be NOT_FOUND"
-    assert access == ResourceAccess.NONE, "Resource access after destroy should be NONE"
+    # After destruction, ResourceNotFound should be raised again.
+    with pytest.raises(ResourceNotFound):
+        await test_resource_provider.get_resource_status(environment, artifact_ref, resource)
 
     resource_list = test_resource_provider.list_resources(environment, artifact_ref, page_number=1, page_size=10)
     async for list_resource, _, _, _ in resource_list:

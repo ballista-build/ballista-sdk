@@ -19,10 +19,7 @@ from ballista_sdk.api.v1 import (
     SettingValue,
 )
 
-from .exceptions import (
-    ProvidedResourceNotFound,
-    ProvidedServiceNotFound,
-)
+from .exceptions import ProvidedResourceNotFound, ProvidedServiceNotFound, ResourceNotFound
 from .inspector import BoltInspector
 from .primitives import (
     ArtifactReference,
@@ -108,8 +105,7 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         artifact_names: Collection[str] | None = None,
         resource_project_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
-        resource_statuses: Collection[ResourceStatus] | None = None,
-    ) -> Iterable[tuple[ArtifactReference, ProvidedResourceReference, ResourceStatus]]:
+    ) -> Iterable[tuple[ArtifactReference, ProvidedResourceReference]]:
         """List Resources required by other Artifacts in the specified `Environment`."""
         ...
 
@@ -307,9 +303,18 @@ async def pair_resource_settings_with_values(
 
     resource = resource_requirement.resource_instance
 
-    resource_status, _, _ = await transport.get_resource_status(environment, artifact_ref, resource)
+    try:
+        # Get the status first to force an update if needed.
+        _, resource_status, _ = await transport.get_resource_status(environment, artifact_ref, resource)
 
-    if resource_status == ResourceStatus.NOT_FOUND:
+        if resource_status != ResourceStatus.DESTROYING and force_update:
+            # Resource exists; force an update.
+            _, config_values, secret_values = await transport.update_resource(environment, artifact_ref, resource)
+
+        else:
+            return []
+
+    except ResourceNotFound:
         # Resource not found, so provision it.
         _, config_values, secret_values = await transport.provision_resource(environment, artifact_ref, resource)
 
@@ -324,13 +329,6 @@ async def pair_resource_settings_with_values(
         ]
         if required_settings_missing:
             raise Exception(f"NEEDED: f{required_settings_missing}")
-
-    elif force_update:
-        # Resource exists; force an update.
-        _, config_values, secret_values = await transport.update_resource(environment, artifact_ref, resource)
-
-    else:
-        return []
 
     aliases = resource.alias
     provided_resource_ref = resolved_provided_resource.provided_resource_ref

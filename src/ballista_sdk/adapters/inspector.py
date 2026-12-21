@@ -229,8 +229,7 @@ class BoltInspector:
         artifact_names: Collection[str] | None = None,
         resource_project_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
-        resource_statuses: Collection[ResourceStatus] | None = None,
-    ) -> list[tuple[ArtifactReference, ProvidedResourceReference, ResourceStatus]]:
+    ) -> list[tuple[ArtifactReference, ProvidedResourceReference]]:
         """List required Resources with the ArtifactReference requiring it and the ProvidedResourceReference."""
         return [
             (
@@ -243,7 +242,6 @@ class BoltInspector:
                     project_name=resource_requirement.project_name,
                     resource_name=resource_requirement.resource_name,
                 ),
-                ResourceStatus.UNKNOWN,
             )
             for bolt in bolts
             if not project_names or bolt.project in project_names

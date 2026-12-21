@@ -33,3 +33,7 @@ class WriteResourceResponse(BaseModel):
     access: ResourceAccess
     configs: dict[str, SettingValue] = {}
     secrets: dict[str, SettingValue] = {}
+
+
+class TriggersReprovisionResponse(BaseModel):
+    triggers_reprovision: bool

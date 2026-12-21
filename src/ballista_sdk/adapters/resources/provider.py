@@ -21,42 +21,48 @@ class ResourceProvider[R: ResourceInstance = ResourceInstance](Protocol):
     """
 
     async def get_status(self, environment: Environment) -> tuple[ResourceProviderStatus, str | None]:
-        """Get the status and optional explanation of the ResourceProvider itself."""
+        """Get the status and optional explanation of the ResourceProvider itself.
+
+        Raises:
+            ProvidedResourceException: Resource provider status could not be retrieved.
+        """
 
     def list_resources(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         *,
         page_number: int,
         page_size: int,
         resource: R | None = None,
         minimum_access: ResourceAccess = ResourceAccess.NONE,
-    ) -> AsyncIterable[tuple[R, ResourceStatus, ResourceAccess, str | None]]:
+    ) -> AsyncIterable[tuple[R, ResourceAccess, ResourceStatus, str | None]]:
         """List the Resources an Artifact has access to. By default, all Resources available to the Artifact are listed.
 
-        - Resource Instance
-        - Status
-        - Access
-        - Status message
+        Returns:
+            An async iterable of tuples containing the Resource, access level, status, and an optional status message.
+
+        Raises:
+            ProvidedResourceException: Resources could not be listed.
         """
 
     async def get_resource_status(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         resource: R,
-    ) -> tuple[ResourceStatus, ResourceAccess, str | None]:
-        """Get the status, access level, and optional status explanation of a specific Resource.
+    ) -> tuple[ResourceAccess, ResourceStatus, str | None]:
+        """Get the access level, status, and optional status explanation of a specific Resource.
 
         Raises:
-            ResourceNotFound: Resource not found.
+            ResourceNotFound: Resource could not be found to check.
+            ProvidedResourceException: Resource status could not be retrieved.
         """
 
     async def provision_resource(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         resource: R,
     ) -> tuple[ResourceAccess, dict[str, SettingValue], dict[str, SettingValue]]:
         """Provisions a resource for use by the specified Artifact.
@@ -71,10 +77,28 @@ class ResourceProvider[R: ResourceInstance = ResourceInstance](Protocol):
             ProvidedResourceException: Resource could not be provisioned.
         """
 
+    async def triggers_reprovision(
+        self,
+        environment: Environment,
+        artifact_ref: ArtifactReference,
+        resource: R,
+    ) -> bool:
+        """Checks if updating the resource would cause it to be reprovisioned.
+
+        Resource can be checked while it is `PROVISIONING`, `AVAILABLE`, or `UNHEALTHY`.
+
+        Returns:
+            A bool indicating if the update would cause a reprovision.
+
+        Raises:
+            ResourceNotFound: Resource could not be found to check.
+            ProvidedResourceException: Resource could not be checked.
+        """
+
     async def update_resource(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         resource: R,
     ) -> tuple[ResourceAccess, dict[str, SettingValue], dict[str, SettingValue]]:
         """Updates an existing resource. If the requirement changes are substantial, triggers a re-provisioning. `triggers_reprovision` returns if such an update would cause a reprovision.
@@ -86,14 +110,6 @@ class ResourceProvider[R: ResourceInstance = ResourceInstance](Protocol):
             ProvidedResourceException: Resource could not be updated.
         """
 
-    async def triggers_reprovision(
-        self,
-        environment: Environment,
-        artifact: ArtifactReference,
-        resource: R,
-    ) -> bool:
-        """Returns if a resource requirement update would trigger a reprovision."""
-
     # TODO: These need to be implemented and defined before a true cross Environment replication is possible.
     #     async def backup_resource(self):
     #         pass
@@ -104,16 +120,16 @@ class ResourceProvider[R: ResourceInstance = ResourceInstance](Protocol):
     async def destroy_resource(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         resource: R,
         *,
         force: bool = False,
-    ):
+    ) -> tuple[ResourceAccess, ResourceStatus, str | None]:
         """Destroys an existing resource.
 
         Resource can be destroyed while it is `PROVISIONING`, `AVAILABLE`, or `UNHEALTHY`.
 
         Raises:
             ResourceNotFound: Resource could not be found to destroy.
-            ResourceHasDependencies: Resource has dependencies and can not be destroyed.
+            ResourceHasDependents: Resource has dependencies and can not be destroyed.
         """

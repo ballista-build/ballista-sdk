@@ -1,10 +1,17 @@
 from collections.abc import AsyncGenerator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import aiohttp
+from aiohttp.http import HTTPStatus
 
-from ballista_sdk.adapters.exceptions import ProvidedResourceException
+from ballista_sdk.adapters.exceptions import (
+    ProvidedResourceException,
+    ProvidedResourceNotFound,
+    ResourceAlreadyExists,
+    ResourceHasDependents,
+    ResourceNotFound,
+)
 from ballista_sdk.adapters.primitives import ProvidedResourceReference
 
 from .provider import (
@@ -21,6 +28,7 @@ from .pydantic import (
     ListResourcesResponseItem,
     ResourceProviderStatusResponse,
     ResourceStatusResponse,
+    TriggersReprovisionResponse,
     WriteResourceResponse,
 )
 
@@ -49,40 +57,24 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
     api_url: str
     """URL to implementation of REST API."""
 
-    # TODO: It will probably make sense to have a shared instance of this for maximum pooling.
-    # _aiohttp_session: aiohttp.ClientSession = field(default_factory=aiohttp.ClientSession)
+    _aiohttp_session: aiohttp.ClientSession = field(init=False)
 
-    @property
-    def _aiohttp_session(self) -> aiohttp.ClientSession:
-        return aiohttp.ClientSession(headers={"Authorization": "Bearer BALLISTA"})
+    def __post_init__(self):
+        # TODO: Customizable auth
+        self._aiohttp_session = aiohttp.ClientSession(headers={"Authorization": "Bearer BALLISTA"})
 
     def _environment_request(self, environment: Environment) -> str:
         return f"{self.api_url}/{environment.tier}/{environment.name}/"
 
-    def _artifact_request(
-        self,
-        environment: Environment,
-        artifact: ArtifactReference,
-    ) -> str:
-        return f"{self._environment_request(environment)}{artifact.project_name}/{artifact.artifact_name}/{artifact.version}"
+    def _artifact_request(self, environment: Environment, artifact_ref: ArtifactReference) -> str:
+        return f"{self._environment_request(environment)}{artifact_ref.project_name}/{artifact_ref.artifact_name}/{artifact_ref.version}"
 
     def _artifact_resource_request(
-        self,
-        environment: Environment,
-        artifact: ArtifactReference,
-        resource: R,
+        self, environment: Environment, artifact_ref: ArtifactReference, resource: R
     ) -> tuple[str, dict[str, Any] | None]:
         json = resource.model_dump(mode="json", exclude={"alias"}) or None
 
-        return self._artifact_request(environment, artifact), json
-
-    def _access_request(
-        self,
-        environment: Environment,
-        artifact: ArtifactReference,
-        resource: R,
-    ) -> str:
-        return self._artifact_request(environment, artifact)
+        return self._artifact_request(environment, artifact_ref), json
 
     # Provider
     async def get_status(self, environment: Environment) -> tuple[ResourceProviderStatus, str | None]:
@@ -90,28 +82,27 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
             async with self._aiohttp_session.get(url=self._environment_request(environment)) as aiohttp_response:
                 response = ResourceProviderStatusResponse.model_validate_json(await aiohttp_response.read())
 
-                return response.status, response.detail
+            return response.status, response.detail
 
-        except aiohttp.ClientError:
-            return ResourceProviderStatus.UNAVAILABLE, None
+        except aiohttp.ClientError as e:
+            raise ProvidedResourceException(self.provided_resource_ref) from e
 
     # Resource
     async def list_resources(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         *,
         page_number: int,
         page_size: int,
         resource: R | None = None,
         minimum_access: ResourceAccess = ResourceAccess.NONE,
-    ) -> AsyncGenerator[tuple[R, ResourceStatus, ResourceAccess, str | None]]:
-        url = f"{self.api_url}{environment.tier}/{environment.name}/{artifact.project_name}/{artifact.artifact_name}/{artifact.version}/"
+    ) -> AsyncGenerator[tuple[R, ResourceAccess, ResourceStatus, str | None]]:
         params = {"page_number": page_number, "page_size": page_size}
 
         try:
             async with self._aiohttp_session.get(
-                url=self._artifact_request(environment, artifact),
+                url=self._artifact_request(environment, artifact_ref),
                 params=params,
             ) as aiohttp_response:
                 while line := await aiohttp_response.content.readline():
@@ -119,70 +110,131 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
 
                     yield (
                         response.resource,
-                        response.status,
                         response.access,
+                        response.status,
                         response.detail,
                     )
 
-        except aiohttp.ClientError:
-            return
+        except aiohttp.ClientError as e:
+            raise ProvidedResourceException(self.provided_resource_ref) from e
 
     async def get_resource_status(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         resource: R,
-    ) -> tuple[ResourceStatus, ResourceAccess, str | None]:
-        url, json = self._artifact_resource_request(environment, artifact, resource)
+    ) -> tuple[ResourceAccess, ResourceStatus, str | None]:
+        url, json = self._artifact_resource_request(environment, artifact_ref, resource)
 
-        async with self._aiohttp_session.get(url=url, params=json) as aiohttp_response:
-            response = ResourceStatusResponse.model_validate_json(await aiohttp_response.read())
+        try:
+            async with self._aiohttp_session.get(url=url, params=json) as aiohttp_response:
+                response = ResourceStatusResponse.model_validate_json(await aiohttp_response.read())
 
-        return response.status, response.access, response.detail
+            return response.access, response.status, response.detail
+
+        except aiohttp.ClientResponseError as e:
+            if e.status == HTTPStatus.NOT_FOUND:
+                raise ResourceNotFound(artifact_ref, self.provided_resource_ref, resource)
+
+            else:
+                raise ProvidedResourceException(self.provided_resource_ref) from e
+
+        except aiohttp.ClientError as e:
+            raise ProvidedResourceException(self.provided_resource_ref) from e
 
     async def provision_resource(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         resource: R,
     ) -> tuple[ResourceAccess, dict[str, SettingValue], dict[str, SettingValue]]:
-        url, json = self._artifact_resource_request(environment, artifact, resource)
+        url, json = self._artifact_resource_request(environment, artifact_ref, resource)
 
-        async with self._aiohttp_session.post(url=url, json=json) as aiohttp_response:
-            response = WriteResourceResponse.model_validate_json(await aiohttp_response.read())
+        try:
+            async with self._aiohttp_session.post(url=url, json=json) as aiohttp_response:
+                response = WriteResourceResponse.model_validate_json(await aiohttp_response.read())
 
-        return response.access, response.configs, response.secrets
+            return response.access, response.configs, response.secrets
 
-    async def update_resource(
-        self,
-        environment: Environment,
-        artifact: ArtifactReference,
-        resource: R,
-    ) -> tuple[ResourceAccess, dict[str, SettingValue], dict[str, SettingValue]]:
-        url, json = self._artifact_resource_request(environment, artifact, resource)
+        except aiohttp.ClientResponseError as e:
+            if e.status == HTTPStatus.CONFLICT:
+                raise ResourceAlreadyExists(artifact_ref, self.provided_resource_ref, resource) from e
 
-        async with self._aiohttp_session.put(url=url, json=json) as aiohttp_response:
-            response = WriteResourceResponse.model_validate_json(await aiohttp_response.read())
+            else:
+                raise ProvidedResourceException(self.provided_resource_ref) from e
 
-        return response.access, response.configs, response.secrets
+        except aiohttp.ClientError as e:
+            raise ProvidedResourceException(self.provided_resource_ref) from e
 
     async def triggers_reprovision(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         resource: R,
     ) -> bool:
-        return False
+        url, json = self._artifact_resource_request(environment, artifact_ref, resource)
+
+        try:
+            async with self._aiohttp_session.put(url=f"{url}/reprovisions", json=json) as aiohttp_response:
+                response = TriggersReprovisionResponse.model_validate_json(await aiohttp_response.read())
+
+            return response.triggers_reprovision
+
+        except aiohttp.ClientError as e:
+            raise ProvidedResourceException(self.provided_resource_ref)
+
+    async def update_resource(
+        self,
+        environment: Environment,
+        artifact_ref: ArtifactReference,
+        resource: R,
+    ) -> tuple[ResourceAccess, dict[str, SettingValue], dict[str, SettingValue]]:
+        url, json = self._artifact_resource_request(environment, artifact_ref, resource)
+
+        try:
+            async with self._aiohttp_session.put(url=url, json=json) as aiohttp_response:
+                response = WriteResourceResponse.model_validate_json(await aiohttp_response.read())
+
+            return response.access, response.configs, response.secrets
+
+        except aiohttp.ClientResponseError as e:
+            if e.status == HTTPStatus.NOT_FOUND:
+                raise ResourceNotFound(artifact_ref, self.provided_resource_ref, resource)
+
+            else:
+                raise ProvidedResourceException(self.provided_resource_ref) from e
+
+        except aiohttp.ClientError as e:
+            raise ProvidedResourceException(self.provided_resource_ref) from e
 
     async def destroy_resource(
         self,
         environment: Environment,
-        artifact: ArtifactReference,
+        artifact_ref: ArtifactReference,
         resource: R,
         *,
         force: bool = False,
-    ):
-        pass
+    ) -> tuple[ResourceAccess, ResourceStatus, str | None]:
+        url, json = self._artifact_resource_request(environment, artifact_ref, resource)
+
+        try:
+            async with self._aiohttp_session.delete(url=url, params=json) as aiohttp_response:
+                response = ResourceStatusResponse.model_validate_json(await aiohttp_response.read())
+
+            return response.access, response.status, response.detail
+
+        except aiohttp.ClientResponseError as e:
+            if e.status == HTTPStatus.NOT_FOUND:
+                raise ResourceNotFound(artifact_ref, self.provided_resource_ref, resource) from e
+
+            elif e.status == HTTPStatus.CONFLICT:
+                raise ResourceHasDependents(artifact_ref, self.provided_resource_ref, resource) from e
+
+            else:
+                raise ProvidedResourceException(self.provided_resource_ref) from e
+
+        except aiohttp.ClientError as e:
+            raise ProvidedResourceException(self.provided_resource_ref) from e
 
 
 class GRPCResourceProviderTransport[R: ResourceInstance](ResourceProviderTransport[R]):

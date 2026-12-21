@@ -555,8 +555,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         artifact_names: Collection[str] | None = None,
         resource_project_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
-        resource_statuses: Collection[ResourceStatus] | None = None,
-    ) -> list[tuple[ArtifactReference, ProvidedResourceReference, ResourceStatus]]:
+    ) -> list[tuple[ArtifactReference, ProvidedResourceReference]]:
         resources_required = []
 
         labels = [
@@ -602,7 +601,6 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
                                 project_name=resource_requirement.project_name,
                                 resource_name=resource_requirement.resource_name,
                             ),
-                            ResourceStatus.AVAILABLE,
                         )
                     )
             except ValidationError:

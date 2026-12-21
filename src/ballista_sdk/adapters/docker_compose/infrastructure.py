@@ -203,8 +203,7 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
         artifact_names: Collection[str] | None = None,
         resource_project_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
-        resource_statuses: Collection[ResourceStatus] | None = None,
-    ) -> list[tuple[ArtifactReference, ProvidedResourceReference, ResourceStatus]]:
+    ) -> list[tuple[ArtifactReference, ProvidedResourceReference]]:
         """List Resources in specified Environment."""
         return BoltInspector.list_resource_requirements(
             self._bolts,
@@ -212,7 +211,6 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
             artifact_names=artifact_names,
             resource_project_names=resource_project_names,
             resource_names=resource_names,
-            resource_statuses=resource_statuses,
         )
 
     async def list_service_requirements(
