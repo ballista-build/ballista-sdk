@@ -124,7 +124,7 @@ class ResourceProvider[R: ResourceInstance = ResourceInstance](Protocol):
         resource: R,
         *,
         force: bool = False,
-    ) -> tuple[ResourceAccess, ResourceStatus, str | None]:
+    ):
         """Destroys an existing resource.
 
         Resource can be destroyed while it is `PROVISIONING`, `AVAILABLE`, or `UNHEALTHY`.

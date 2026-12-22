@@ -81,12 +81,9 @@ def resource_provider_to_apirouter[R: ResourceInstance](
     )
 
     @provider_router.get("")
-    async def get_status(environment: DepEnvironment, response: Response) -> ResourceProviderStatusResponse:
+    async def get_status(environment: DepEnvironment) -> ResourceProviderStatusResponse:
         """Get the status of the Resource Provider APIs."""
         status, message = await resource_provider.get_status(environment)
-
-        if status != ResourceProviderStatus.AVAILABLE:
-            response.status_code = fastapi_status.HTTP_503_SERVICE_UNAVAILABLE
 
         return ResourceProviderStatusResponse(status=status, detail=message)
 
@@ -109,7 +106,7 @@ def resource_provider_to_apirouter[R: ResourceInstance](
             minimum_access=minimum_access,
         )
 
-        async for list_resource, list_status, list_access, list_detail in result:
+        async for list_resource, list_access, list_status, list_detail in result:
             yield ListResourcesResponseItem(
                 resource=list_resource,
                 status=list_status,
@@ -119,19 +116,13 @@ def resource_provider_to_apirouter[R: ResourceInstance](
 
     @resource_router.get("")
     async def get_resource_status(
-        environment: DepEnvironment,
-        artifact: DepArtifact,
-        resource: Annotated[resource_instance_type, Query()],
-        response: Response,
+        environment: DepEnvironment, artifact: DepArtifact, resource: Annotated[resource_instance_type, Query()]
     ) -> ResourceStatusResponse:
         try:
             access, status, message = await resource_provider.get_resource_status(environment, artifact, resource)
 
-            if status != ResourceStatus.AVAILABLE:
-                response.status_code = fastapi_status.HTTP_503_SERVICE_UNAVAILABLE
-
-        except ResourceNotFound[R] as e:
-            response.status_code = fastapi_status.HTTP_404_NOT_FOUND
+        except ResourceNotFound as e:
+            raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))
 
         return ResourceStatusResponse(status=status, access=access, detail=message)
 
@@ -157,7 +148,7 @@ def resource_provider_to_apirouter[R: ResourceInstance](
 
             return TriggersReprovisionResponse(triggers_reprovision=check)
 
-        except ResourceNotFound[R] as e:
+        except ResourceNotFound as e:
             raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))
 
     @resource_router.put("")
@@ -169,20 +160,20 @@ def resource_provider_to_apirouter[R: ResourceInstance](
 
             return WriteResourceResponse(access=access, configs=configs, secrets=secrets)
 
-        except ResourceNotFound[R] as e:
+        except ResourceNotFound as e:
             raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))
 
     @resource_router.delete("")
-    async def destroy_resource(environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type):
+    async def destroy_resource(
+        environment: DepEnvironment, artifact: DepArtifact, resource: Annotated[resource_instance_type, Query()]
+    ):
         try:
-            access, status, message = await resource_provider.destroy_resource(environment, artifact, resource)
+            await resource_provider.destroy_resource(environment, artifact, resource)
 
-            return ResourceStatusResponse(status=status, access=access, detail=message)
-
-        except ResourceNotFound[R] as e:
+        except ResourceNotFound as e:
             raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))
 
-        except ResourceHasDependents[R] as e:
+        except ResourceHasDependents as e:
             raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_409_CONFLICT, detail=str(e))
 
     provider_router.include_router(resource_router)

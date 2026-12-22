@@ -15,7 +15,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "aiohttp>=3.13.5",
+    "httpx2>=2.18.1",
     "kubernetes>=36.0,<37.0",
     "openapi-pydantic>=0.5.1",
     "pydantic>=2",
