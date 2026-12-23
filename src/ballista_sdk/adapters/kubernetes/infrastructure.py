@@ -39,7 +39,6 @@ from ballista_sdk.api.v1 import (
     ExternalizedServiceParameters,
     ProvidedService,
     ResourceRequirement,
-    ResourceStatus,
     ServiceRequirement,
     ServiceType,
 )

@@ -68,7 +68,7 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = [
+extend-select = [
     "D",   # enforce pydocstyle
     "DOC", # enforce docs args and types
     "I",   # isort

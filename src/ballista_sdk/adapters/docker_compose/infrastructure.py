@@ -35,12 +35,11 @@ from ballista_sdk.api.v1 import (
     EnvironmentTier,
     ExecutionParameters,
     ResourceRequirement,
-    ResourceStatus,
     ServiceRequirement,
     ServiceType,
 )
 
-from .generation import DockerComposeInfrastructureGenerator, DockerComposeProject
+from .generation import DockerComposeInfrastructureGenerator
 from .settings import DockerComposeSettingsAdapter
 
 

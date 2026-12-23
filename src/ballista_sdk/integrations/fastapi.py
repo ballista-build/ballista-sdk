@@ -1,13 +1,5 @@
 try:
-    from fastapi import (
-        APIRouter,
-        Depends,
-        Query,
-        Response,
-        Security,
-        exceptions as fastapi_exceptions,
-        status as fastapi_status,
-    )
+    from fastapi import APIRouter, Depends, Query, exceptions as fastapi_exceptions, status as fastapi_status
     from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
     HAS_FASTAPI = True
@@ -19,12 +11,7 @@ from typing import Annotated
 
 from ballista_sdk.adapters.exceptions import ResourceAlreadyExists, ResourceHasDependents, ResourceNotFound
 from ballista_sdk.adapters.primitives import ArtifactReference
-from ballista_sdk.adapters.resources.provider import (
-    ResourceAccess,
-    ResourceProvider,
-    ResourceProviderStatus,
-    ResourceStatus,
-)
+from ballista_sdk.adapters.resources.provider import ResourceAccess, ResourceProvider
 from ballista_sdk.adapters.resources.pydantic import (
     ListResourcesResponseItem,
     ResourceProviderStatusResponse,

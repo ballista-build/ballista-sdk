@@ -14,10 +14,7 @@ from ballista_sdk.api.v1 import (
     SettingValue,
 )
 
-from .generation import (
-    generate_artifact_setting_envfile_filename,
-    generate_resource_setting_envfile_filename,
-)
+from .generation import generate_artifact_setting_envfile_filename
 
 
 def _setting_key(bound_setting: BoundSetting) -> str:

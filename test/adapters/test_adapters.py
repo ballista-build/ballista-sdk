@@ -25,7 +25,6 @@ from ballista_sdk.api.v1 import (
     EnvironmentTier,
     ResourceAccess,
     ResourceRequirement,
-    ResourceStatus,
     SecretRequirement,
     ServiceRequirement,
     SettingDataType,

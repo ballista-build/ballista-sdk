@@ -5,7 +5,6 @@ from typing import Protocol
 
 from ballista_sdk.api.v1 import (
     Artifact,
-    ArtifactExecution,
     Bolt,
     Environment,
     ExecutionParameters,
@@ -23,6 +22,8 @@ from .exceptions import ProvidedResourceNotFound, ProvidedServiceNotFound, Resou
 from .inspector import BoltInspector
 from .primitives import (
     ArtifactReference,
+    BoundArtifactSetting,
+    BoundResourceSetting,
     ProvidedResourceReference,
     ProvidedServiceReference,
     ResolvedProvidedResource,
@@ -32,13 +33,7 @@ from .primitives import (
 from .repository import BoltRepository
 from .resources.provider import ResourceProvider
 from .resources.rest import RESTResourceProviderTransport
-from .settings import (
-    SETTING_DEFAULT_VALUES,
-    BoundArtifactSetting,
-    BoundResourceSetting,
-    BoundSetting,
-    SettingsAdapter,
-)
+from .settings import SETTING_DEFAULT_VALUES, SettingsAdapter
 
 
 class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Protocol):

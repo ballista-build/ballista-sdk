@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from unittest import mock
 
 import pytest
 
@@ -8,7 +7,6 @@ from ballista_sdk.adapters.docker_compose import DockerComposeInfrastructureAdap
 from ballista_sdk.adapters.infrastructure import ArtifactReference, ResolvedProvidedResource
 from ballista_sdk.adapters.kubernetes import KubernetesAPIInfrastructureAdapter
 from ballista_sdk.adapters.kubernetes.environments import KubernetesAPIEnvironment
-from ballista_sdk.adapters.resources.provider import ResourceProvider
 from ballista_sdk.api.v1 import Bolt, Environment
 
 

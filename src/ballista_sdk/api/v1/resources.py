@@ -2,7 +2,7 @@ from enum import StrEnum, auto
 from typing import Annotated
 
 from openapi_pydantic import DataType, Schema
-from pydantic import BaseModel, Field, RootModel, create_model
+from pydantic import BaseModel, Field, create_model
 
 from .common import ENVVAR_PATTERN, AliasField, BaseNamedModel, BaseOneOfModel
 from .services import ServiceRequirement

@@ -6,7 +6,6 @@ from ballista_sdk.api.v1 import (
     Environment,
     ExecutionParameters,
     ResourceRequirement,
-    ResourceStatus,
     ServiceRequirement,
     ServiceType,
 )
