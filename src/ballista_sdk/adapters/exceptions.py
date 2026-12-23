@@ -15,13 +15,9 @@ class BoltException(Exception):
 class BoltNotFound(BoltException):
     """Bolt referenced was not found."""
 
-    pass
-
 
 class BoltArtifactTypesUnavailable(BoltException):
     """Bolt could not be deployed because none of its Artifacts had fulfilled ArtifactTypes."""
-
-    pass
 
 
 @dataclass
@@ -34,8 +30,6 @@ class ArtifactException(Exception):
 class ArtifactNotFound(ArtifactException):
     """Artifact referenced was not found."""
 
-    pass
-
 
 @dataclass
 class ProvidedResourceException(Exception):
@@ -43,9 +37,7 @@ class ProvidedResourceException(Exception):
 
 
 class ProvidedResourceNotFound(ProvidedResourceException):
-    """Resource referenced is unknown."""
-
-    pass
+    """Provided Resource referenced is unknown."""
 
 
 @dataclass
@@ -54,9 +46,7 @@ class ProvidedServiceException(Exception):
 
 
 class ProvidedServiceNotFound(ProvidedServiceException):
-    """Service referenced is not found."""
-
-    pass
+    """Provided Service referenced is not found."""
 
 
 @dataclass
@@ -69,19 +59,13 @@ class ResourceException[R: ResourceInstance = ResourceInstance](ProvidedResource
 class ResourceAlreadyExists[R: ResourceInstance = ResourceInstance](ResourceException[R]):
     """Resource already exists."""
 
-    pass
-
 
 class ResourceNotFound[R: ResourceInstance = ResourceInstance](ResourceException[R]):
     """Resource not found."""
 
-    pass
-
 
 class ResourceHasDependents[R: ResourceInstance = ResourceInstance](ResourceException[R]):
     """Resource has dependents."""
-
-    pass
 
 
 class SettingMissing(ValueError):

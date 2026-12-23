@@ -27,10 +27,6 @@ from ballista_sdk.adapters.primitives import (
     ResolvedProvidedService,
     ServiceLocation,
 )
-from ballista_sdk.adapters.resources.transports import (
-    ResourceProviderTransport,
-    RESTResourceProviderTransport,
-)
 from ballista_sdk.api.v1 import (
     Artifact,
     ArtifactType,

@@ -37,10 +37,10 @@ tests = ["pytest", "pytest-asyncio"]
 coverage = [{ include-group = "tests" }, "coverage[toml]"]
 dev = [
     { include-group = "coverage" },
-    "ruff",
     "fastapi",
     "kubernetes-stubs-elephant-fork>=36.0,<37.0",
     "pyrefly",
+    "ruff",
 ]
 
 [build-system]
@@ -88,7 +88,7 @@ max-returns = 6
 max-statements = 50
 
 [tool.ruff.lint.per-file-ignores]
-"test/**" = ["D"] # Ignore docstrings in tests
+"test/**" = ["D", "DOC"] # Ignore docstrings in tests
 
 
 [tool.pyrefly]

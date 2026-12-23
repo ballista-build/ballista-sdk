@@ -1,5 +1,3 @@
-from email.policy import HTTP
-
 try:
     from fastapi import (
         APIRouter,
@@ -19,23 +17,22 @@ except ImportError:
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
+from ballista_sdk.adapters.exceptions import ResourceAlreadyExists, ResourceHasDependents, ResourceNotFound
 from ballista_sdk.adapters.primitives import ArtifactReference
-from ballista_sdk.api.v1 import Environment, EnvironmentTier, ResourceInstance
-
-from ..exceptions import ResourceAlreadyExists, ResourceHasDependents, ResourceNotFound
-from .provider import (
+from ballista_sdk.adapters.resources.provider import (
     ResourceAccess,
     ResourceProvider,
     ResourceProviderStatus,
     ResourceStatus,
 )
-from .pydantic import (
+from ballista_sdk.adapters.resources.pydantic import (
     ListResourcesResponseItem,
     ResourceProviderStatusResponse,
     ResourceStatusResponse,
     TriggersReprovisionResponse,
     WriteResourceResponse,
 )
+from ballista_sdk.api.v1 import Environment, EnvironmentTier, ResourceInstance
 
 
 def _get_environment(environment_tier: EnvironmentTier, environment_name: str) -> Environment:
@@ -63,7 +60,7 @@ def resource_provider_to_apirouter[R: ResourceInstance](
     resource_instance_type: type[R],
     resource_provider: ResourceProvider[R],
 ) -> APIRouter:
-    """Creates a FastAPI APIRouter that is bound to a specific Ballista ResourceProvider."""
+    """Creates a FastAPI APIRouter implementing the V1 Resource Provider REST API from a `ResourceProvider` implementation."""
     # Shitty auth
     bearer = HTTPBearer()
 

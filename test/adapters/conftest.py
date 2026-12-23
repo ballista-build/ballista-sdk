@@ -8,7 +8,7 @@ from ballista_sdk.adapters.docker_compose import DockerComposeInfrastructureAdap
 from ballista_sdk.adapters.infrastructure import ArtifactReference, ResolvedProvidedResource
 from ballista_sdk.adapters.kubernetes import KubernetesAPIInfrastructureAdapter
 from ballista_sdk.adapters.kubernetes.environments import KubernetesAPIEnvironment
-from ballista_sdk.adapters.resources.transports import ResourceProviderTransport
+from ballista_sdk.adapters.resources.provider import ResourceProvider
 from ballista_sdk.api.v1 import Bolt, Environment
 
 
@@ -83,8 +83,3 @@ def environment_with_infrastructure_adapter(
 
     else:
         return environment_with_kubernetes_api_adapter
-
-
-@pytest.fixture
-def mock_resource_provider_transport() -> ResourceProviderTransport:
-    return mock.Mock(spec=ResourceProviderTransport, name="MockResourceProviderTransport")

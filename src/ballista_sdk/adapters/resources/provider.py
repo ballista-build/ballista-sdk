@@ -15,10 +15,7 @@ from ballista_sdk.api.v1 import (
 
 
 class ResourceProvider[R: ResourceInstance = ResourceInstance](Protocol):
-    """ResourceProvider interface.
-
-    Resources provided by Python code should use this. A ResourceProviderTransport will communicate with it.
-    """
+    """Interface for lifecycle management of a single ProvidedResource."""
 
     async def get_status(self, environment: Environment) -> tuple[ResourceProviderStatus, str | None]:
         """Get the status and optional explanation of the ResourceProvider itself.

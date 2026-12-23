@@ -31,6 +31,13 @@ class ExecutionStatus(StrEnum):
 
 
 class EnvironmentTier(StrEnum):
+    """Tiers of environments artifacts are executed.
+
+    - `DEVELOPMENT`: Suitable for iteration and debugging.
+    - `STAGING`: Suitable for verification and stability.
+    - `PRODUCTION`: Strictest policies.
+    """
+
     DEVELOPMENT = auto()
     """Suitable for iteration and debugging."""
 

@@ -10,8 +10,7 @@ from ballista_sdk.adapters import ResourceProvider
 from ballista_sdk.adapters.exceptions import ResourceAlreadyExists, ResourceNotFound
 from ballista_sdk.adapters.infrastructure import ArtifactReference
 from ballista_sdk.adapters.primitives import ProvidedResourceReference
-from ballista_sdk.adapters.resources.fastapi import resource_provider_to_apirouter
-from ballista_sdk.adapters.resources.transports import RESTResourceProviderTransport
+from ballista_sdk.adapters.resources.rest import RESTResourceProviderTransport
 from ballista_sdk.api.v1 import (
     Environment,
     ResourceAccess,
@@ -20,6 +19,7 @@ from ballista_sdk.api.v1 import (
     ResourceStatus,
     SettingValue,
 )
+from ballista_sdk.integrations.fastapi import resource_provider_to_apirouter
 
 _VALID_RESOURCE_ACCESS = {ResourceAccess.READ, ResourceAccess.WRITE, ResourceAccess.OWNER}
 _DESTROYABLE_STATUS = {ResourceStatus.PROVISIONING, ResourceStatus.AVAILABLE, ResourceStatus.UNHEALTHY}
@@ -27,18 +27,15 @@ _DESTROYABLE_STATUS = {ResourceStatus.PROVISIONING, ResourceStatus.AVAILABLE, Re
 
 @dataclass
 class MockResourceProvider(ResourceProvider):
-    project_name: str
-    resource_name: str
+    """A mock implementation of a ResourceProvider."""
+
+    provided_resource_ref: ProvidedResourceReference
 
     _resources: dict[tuple[str, str, str], tuple[ResourceAccess, ResourceStatus]] = field(
         default_factory=dict, init=False
     )
 
     _background_tasks: set[asyncio.Task] = field(default_factory=set, init=False)
-
-    @property
-    def provided_resource_ref(self) -> ProvidedResourceReference:
-        return ProvidedResourceReference(self.project_name, self.resource_name)
 
     def _get_key(
         self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
@@ -70,7 +67,10 @@ class MockResourceProvider(ResourceProvider):
         resource: ResourceInstance | None = None,
         minimum_access: ResourceAccess = ResourceAccess.NONE,
     ) -> AsyncIterable[tuple[ResourceInstance, ResourceAccess, ResourceStatus, str | None]]:
-        for (environment_name, artifact_project_name, artifact_name), (access, status) in self._resources.items():
+        index = max(page_number - 1, 0) * max(page_size, 1)
+
+        items = list(self._resources.items())[index : index + max(page_size, 1)]
+        for (environment_name, artifact_project_name, artifact_name), (access, status) in items:
             if (
                 environment_name == environment.name
                 and artifact_project_name == artifact_ref.project_name
@@ -160,7 +160,7 @@ def resource() -> ResourceInstance:
 
 @pytest.fixture
 def mock_resource_provider() -> ResourceProvider[ResourceInstance]:
-    return MockResourceProvider("mock", "resource")
+    return MockResourceProvider(ProvidedResourceReference("mock", "resource"))
 
 
 @pytest.fixture(
@@ -192,9 +192,9 @@ async def _provision_resource_and_wait(
     environment: Environment,
     artifact_ref: ArtifactReference,
     resource: ResourceInstance,
-):
+) -> ResourceAccess:
     async with asyncio.timeout(1):
-        await resource_provider.provision_resource(environment, artifact_ref, resource)
+        access, _, _ = await resource_provider.provision_resource(environment, artifact_ref, resource)
 
         while True:
             await asyncio.sleep(0)
@@ -202,6 +202,8 @@ async def _provision_resource_and_wait(
             _, status, _ = await resource_provider.get_resource_status(environment, artifact_ref, resource)
             if status == ResourceStatus.AVAILABLE:
                 break
+
+    return access
 
 
 async def _destroy_resource_and_wait(
@@ -223,11 +225,17 @@ async def _destroy_resource_and_wait(
                 break
 
 
+async def test_provider_status(environment: Environment, test_resource_provider: ResourceProvider):
+    expected = (ResourceProviderStatus.AVAILABLE, None)
+
+    assert await test_resource_provider.get_status(environment) == expected
+
+
 async def test_resource_provision(
     artifact_ref: ArtifactReference,
     resource: ResourceInstance,
     environment: Environment,
-    test_resource_provider: MockResourceProvider,
+    test_resource_provider: ResourceProvider,
 ):
     # Doesn't exist yet.
     with pytest.raises(ResourceNotFound):
@@ -281,20 +289,51 @@ async def test_list_resources(
     environment: Environment,
     test_resource_provider: ResourceProvider,
 ):
+    other_artifact_ref = ArtifactReference(project_name="other", artifact_name="artifact", version="1")
+
     resources = test_resource_provider.list_resources(environment, artifact_ref, page_number=1, page_size=10)
     orig_list_count = len([r async for r in resources])
+    other_list_count = len(
+        [
+            r
+            async for r in test_resource_provider.list_resources(
+                environment, other_artifact_ref, page_number=1, page_size=10
+            )
+        ]
+    )
 
-    await _provision_resource_and_wait(test_resource_provider, environment, artifact_ref, resource)
+    access = await _provision_resource_and_wait(test_resource_provider, environment, artifact_ref, resource)
 
-    resources = test_resource_provider.list_resources(environment, artifact_ref, page_number=1, page_size=10)
-    assert len([r async for r in resources]) > orig_list_count, "Resource not in list after provision"
+    resources = [
+        r async for r in test_resource_provider.list_resources(environment, artifact_ref, page_number=1, page_size=10)
+    ]
+    assert len(resources) > orig_list_count, "Resource list too short after provision"
+    assert (resource, access, ResourceStatus.AVAILABLE, None) in resources, "Resource not in list"
+
+    # Different page == different results
+    assert [
+        r async for r in test_resource_provider.list_resources(environment, artifact_ref, page_number=2, page_size=10)
+    ] != resources, "Resource list page 2 same as page 1"
+
+    # Ensure creating a new artifact doesn't contaminate others
+    assert (
+        len(
+            [
+                r
+                async for r in test_resource_provider.list_resources(
+                    environment, other_artifact_ref, page_number=1, page_size=10
+                )
+            ]
+        )
+        == other_list_count
+    )
 
 
 async def test_resource_update(
     artifact_ref: ArtifactReference,
     resource: ResourceInstance,
     environment: Environment,
-    test_resource_provider: MockResourceProvider,
+    test_resource_provider: ResourceProvider,
 ):
     # Doesn't exist, can't update.
     with pytest.raises(ResourceNotFound):
@@ -309,7 +348,7 @@ async def test_resource_destroy(
     artifact_ref: ArtifactReference,
     resource: ResourceInstance,
     environment: Environment,
-    test_resource_provider: MockResourceProvider,
+    test_resource_provider: ResourceProvider,
 ):
     with pytest.raises(ResourceNotFound):
         await test_resource_provider.destroy_resource(environment, artifact_ref, resource)

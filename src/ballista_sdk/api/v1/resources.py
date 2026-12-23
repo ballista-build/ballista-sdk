@@ -29,8 +29,6 @@ class ProvidedResourceRequirementSchema(Schema, frozen=True):
 class ResourceInstance(BaseModel):
     """Instance of data for a ResourceRequirement."""
 
-    alias: Annotated[dict[str, Annotated[str, AliasField]], Field()] = {}
-
 
 class _BaseServiceResourceTransport(BaseModel):
     service: Annotated[str, Field(description="Unique identifier of service.", title="Service Name")]
@@ -231,6 +229,8 @@ class ResourceAccess(StrEnum):
 
 class ResourceRequirementInstance(ResourceInstance):
     model_config = {"extra": "allow"}
+
+    alias: Annotated[dict[str, Annotated[str, AliasField]], Field()] = {}
 
 
 class ResourceRequirement(BaseOneOfModel):

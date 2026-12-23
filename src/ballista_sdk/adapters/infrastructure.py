@@ -30,10 +30,8 @@ from .primitives import (
     ServiceLocation,
 )
 from .repository import BoltRepository
-from .resources.transports import (
-    ResourceProviderTransport,
-    RESTResourceProviderTransport,
-)
+from .resources.provider import ResourceProvider
+from .resources.rest import RESTResourceProviderTransport
 from .settings import (
     SETTING_DEFAULT_VALUES,
     BoundArtifactSetting,
@@ -290,7 +288,7 @@ async def pair_artifact_settings_with_values(
 
 # TODO: Put this somewhere else?
 async def pair_resource_settings_with_values(
-    transport: ResourceProviderTransport,
+    resource_provider: ResourceProvider,
     environment: Environment,
     artifact_ref: ArtifactReference,
     resolved_provided_resource: ResolvedProvidedResource,
@@ -305,18 +303,22 @@ async def pair_resource_settings_with_values(
 
     try:
         # Get the status first to force an update if needed.
-        _, resource_status, _ = await transport.get_resource_status(environment, artifact_ref, resource)
+        _, resource_status, _ = await resource_provider.get_resource_status(environment, artifact_ref, resource)
 
         if resource_status != ResourceStatus.DESTROYING and force_update:
             # Resource exists; force an update.
-            _, config_values, secret_values = await transport.update_resource(environment, artifact_ref, resource)
+            _, config_values, secret_values = await resource_provider.update_resource(
+                environment, artifact_ref, resource
+            )
 
         else:
             return []
 
     except ResourceNotFound:
         # Resource not found, so provision it.
-        _, config_values, secret_values = await transport.provision_resource(environment, artifact_ref, resource)
+        _, config_values, secret_values = await resource_provider.provision_resource(
+            environment, artifact_ref, resource
+        )
 
         required_settings_missing = [
             s
@@ -357,7 +359,7 @@ async def transport_resource_provider(
     resolved_provided_resource: ResolvedProvidedResource,
     *,
     externalized: bool = False,
-) -> ResourceProviderTransport:
+) -> ResourceProvider:
     """Create a Transport to communicate with a Resource Provider."""
     provided_resource = resolved_provided_resource.provided_resource
 

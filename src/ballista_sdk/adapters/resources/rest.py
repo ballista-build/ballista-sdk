@@ -5,25 +5,18 @@ from typing import Any
 import httpx2
 from httpx2 import codes as httpx2_status_codes
 
-from ballista_sdk.adapters.exceptions import (
-    ProvidedResourceException,
-    ProvidedResourceNotFound,
-    ResourceAlreadyExists,
-    ResourceHasDependents,
-    ResourceNotFound,
-)
-from ballista_sdk.adapters.primitives import ProvidedResourceReference
-
-from .provider import (
-    ArtifactReference,
+from ballista_sdk.adapters.exceptions import ProvidedResourceException, ResourceAlreadyExists, ResourceNotFound
+from ballista_sdk.adapters.primitives import ArtifactReference, ProvidedResourceReference
+from ballista_sdk.api.v1 import (
     Environment,
     ResourceAccess,
     ResourceInstance,
-    ResourceProvider,
     ResourceProviderStatus,
     ResourceStatus,
     SettingValue,
 )
+
+from .provider import ResourceProvider
 from .pydantic import (
     ListResourcesResponseItem,
     ResourceProviderStatusResponse,
@@ -34,28 +27,10 @@ from .pydantic import (
 
 
 @dataclass
-class ResourceProviderTransport[R: ResourceInstance = ResourceInstance](ResourceProvider[R]):
-    """Message transport to a remote `ResourceProvider` implementation.
-
-    Translates the `ResourceProvider` interface into remote calls, allowing an `InfrastructureAdapter` to communicate with a `ResourceProvider`.
-    """
+class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](ResourceProvider[R]):
+    """Implement the `ResourceProvider` interface via the V1 Resource Provider REST API."""
 
     provided_resource_ref: ProvidedResourceReference
-
-
-@dataclass
-class ExecResourceProviderTransport[R: ResourceInstance = ResourceInstance](ResourceProviderTransport[R]):
-    """Control resource lifecycle via command execution."""
-
-    pass
-
-
-@dataclass
-class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](ResourceProviderTransport[R]):
-    """Control resource lifecycle via REST API.
-
-    Matches up with a corresponding FastAPI APIRouter.
-    """
 
     api_url: str
     """URL to implementation of REST API. Expects no trailing slash."""
@@ -67,10 +42,10 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
         self._client.headers["Authorization"] = "Bearer BALLISTA"
 
     def _environment_request(self, environment: Environment) -> str:
-        return f"{self.api_url}/{self.provided_resource_ref.resource_name}/{environment.tier}/{environment.name}/"
+        return f"{self.api_url}/{self.provided_resource_ref.resource_name}/{environment.tier}/{environment.name}"
 
     def _artifact_request(self, environment: Environment, artifact_ref: ArtifactReference) -> str:
-        return f"{self._environment_request(environment)}{artifact_ref.project_name}/{artifact_ref.artifact_name}/{artifact_ref.version}"
+        return f"{self._environment_request(environment)}/{artifact_ref.project_name}/{artifact_ref.artifact_name}/{artifact_ref.version}"
 
     def _artifact_resource_request(
         self, environment: Environment, artifact_ref: ArtifactReference, resource: R
@@ -83,6 +58,7 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
     async def get_status(self, environment: Environment) -> tuple[ResourceProviderStatus, str | None]:
         try:
             r = await self._client.get(url=self._environment_request(environment))
+            r.raise_for_status()
             response = ResourceProviderStatusResponse.model_validate_json(await r.aread())
 
             return response.status, response.detail
@@ -240,21 +216,3 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
 
         except httpx2.HTTPError as e:
             raise ProvidedResourceException(self.provided_resource_ref) from e
-
-
-class GRPCResourceProviderTransport[R: ResourceInstance](ResourceProviderTransport[R]):
-    """Control resource lifecycle via GRPC."""
-
-    pass
-
-
-class TCPResourceProviderTransport[R: ResourceInstance](ResourceProviderTransport[R]):
-    """Control resource lifecycle via TCP socket."""
-
-    pass
-
-
-class QueueResourceProviderTransport[R: ResourceInstance](ResourceProviderTransport[R]):
-    """Control resource lifecycle via message queue."""
-
-    pass

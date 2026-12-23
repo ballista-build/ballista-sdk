@@ -17,7 +17,8 @@ from ballista_sdk.adapters.infrastructure import (
     transport_resource_provider,
 )
 from ballista_sdk.adapters.primitives import BoundArtifactSetting, BoundResourceSetting, ProvidedResourceReference
-from ballista_sdk.adapters.resources.transports import ResourceProviderTransport, RESTResourceProviderTransport
+from ballista_sdk.adapters.resources.provider import ResourceProvider
+from ballista_sdk.adapters.resources.rest import RESTResourceProviderTransport
 from ballista_sdk.api.v1 import (
     Bolt,
     Environment,
@@ -282,11 +283,10 @@ async def test_pair_artifact_settings(fixture_bolt_v1: Bolt):
 async def test_pair_resource_settings(
     environment: Environment,
     resolved_postgres_database_resource: ResolvedProvidedResource,
-    mock_resource_provider_transport: ResourceProviderTransport,
     fixture_bolt_v1: Bolt,
 ):
     # Setup the transport mock
-    transport = mock_resource_provider_transport
+    transport = mock.Mock(spec=ResourceProvider, name="MockResourceProvider")
 
     transport.get_resource_status = mock.AsyncMock()
 
