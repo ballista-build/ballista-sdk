@@ -98,60 +98,38 @@ class BoltInspector:
         resource_names: Collection[str] | None = None,
     ) -> list[ResolvedProvidedResource]:
         """List ProvidedResources with the providing ArtifactReference in the specified Bolts."""
-        return [
-            ResolvedProvidedResource(
-                artifact_ref=ArtifactReference(
-                    project_name=bolt.project,
-                    artifact_name=artifact.name,
-                    version=bolt.version,
-                ),
-                provided_resource=resource,
-            )
-            for bolt in bolts
-            if not project_names or bolt.project in project_names
-            for artifact in bolt.artifacts
-            if artifact.execution
-            and artifact.execution.provides
-            and (not artifact_names or artifact.name in artifact_names)
-            for resource in artifact.execution.provides.resources
-            if not resource_names or resource.name in resource_names
-        ]
+        bolt_provided_virtual_resources = BoltInspector.list_virtual_provided_resources(
+            bolts, project_names=project_names, artifact_names=artifact_names, resource_names=resource_names
+        )
 
-    @staticmethod
-    def list_virtual_provided_services(
-        bolts: Iterable[Bolt],
-        *,
-        project_names: Collection[str] | None = None,
-        artifact_names: Collection[str] | None = None,
-        service_names: Collection[str] | None = None,
-        service_types: Collection[ServiceType] | None = None,
-    ) -> list[ResolvedProvidedService]:
-        provided_services = []
-
+        artifact_provided_resources = []
         for bolt in bolts:
             if project_names and bolt.project not in project_names:
                 continue
 
-            provided_services.extend(
-                [
-                    ResolvedProvidedService(
-                        artifact_ref=ArtifactReference(
-                            project_name=bolt.project,
-                            artifact_name=vps.artifact,
-                            version=bolt.version,
-                        ),
-                        provided_service=vps.service,
-                        location=ServiceLocation(
-                            vps.ipv4_address, vps.service.service_path, vps.service.service_port, vps.service.use_tls
-                        ),
-                    )
-                    for vps in bolt.provides.services
-                    if (not artifact_names or vps.artifact in artifact_names)
-                    and (not service_names or vps.service.name in service_names)
-                ]
-            )
+            for artifact in bolt.artifacts:
+                if artifact_names and artifact.name not in artifact_names:
+                    continue
 
-        return provided_services
+                if not artifact.execution or not artifact.execution.provides:
+                    continue
+
+                for resource in artifact.execution.provides.resources:
+                    if resource_names and resource.name not in resource_names:
+                        continue
+
+                    artifact_provided_resources.append(
+                        ResolvedProvidedResource(
+                            artifact_ref=ArtifactReference(
+                                project_name=bolt.project,
+                                artifact_name=artifact.name,
+                                version=bolt.version,
+                            ),
+                            provided_resource=resource,
+                        )
+                    )
+
+        return bolt_provided_virtual_resources + artifact_provided_resources
 
     @staticmethod
     def list_provided_services(
@@ -289,6 +267,74 @@ class BoltInspector:
             and (not service_artifact_names or service_requirement.artifact_name in service_artifact_names)
             and (not service_names or service_requirement.service_name in service_names)
         ]
+
+    @staticmethod
+    def list_virtual_provided_resources(
+        bolts: Iterable[Bolt],
+        *,
+        project_names: Collection[str] | None = None,
+        artifact_names: Collection[str] | None = None,
+        resource_names: Collection[str] | None = None,
+    ) -> list[ResolvedProvidedResource]:
+        provided_services = []
+
+        for bolt in bolts:
+            if project_names and bolt.project not in project_names:
+                continue
+
+            provided_services.extend(
+                [
+                    ResolvedProvidedResource(
+                        artifact_ref=ArtifactReference(
+                            project_name=bolt.project,
+                            artifact_name=vpr.artifact,
+                            version=bolt.version,
+                        ),
+                        provided_resource=vpr.resource,
+                    )
+                    for vpr in bolt.provides.resources
+                    if (not artifact_names or vpr.artifact in artifact_names)
+                    and (not resource_names or vpr.resource.name in resource_names)
+                ]
+            )
+
+        return provided_services
+
+    @staticmethod
+    def list_virtual_provided_services(
+        bolts: Iterable[Bolt],
+        *,
+        project_names: Collection[str] | None = None,
+        artifact_names: Collection[str] | None = None,
+        service_names: Collection[str] | None = None,
+        service_types: Collection[ServiceType] | None = None,
+    ) -> list[ResolvedProvidedService]:
+        provided_services = []
+
+        for bolt in bolts:
+            if project_names and bolt.project not in project_names:
+                continue
+
+            provided_services.extend(
+                [
+                    ResolvedProvidedService(
+                        artifact_ref=ArtifactReference(
+                            project_name=bolt.project,
+                            artifact_name=vps.artifact,
+                            version=bolt.version,
+                        ),
+                        provided_service=vps.service,
+                        location=ServiceLocation(
+                            vps.ipv4_address, vps.service.service_path, vps.service.service_port, vps.service.use_tls
+                        ),
+                    )
+                    for vps in bolt.provides.services
+                    if (not artifact_names or vps.artifact in artifact_names)
+                    and (not service_names or vps.service.name in service_names)
+                ]
+            )
+
+        return provided_services
 
     @classmethod
     def resolve_artifact_reference(cls, bolts: Iterable[Bolt], artifact_ref: ArtifactReference) -> Artifact:

@@ -20,7 +20,7 @@ class Bolt(BaseModel, frozen=True):
     api_version: Annotated[
         Literal["v1"], Field(description="API version the Bolt is adhering to.", title="API Version")
     ] = "v1"
-    artifacts: Annotated[list[Artifact], Field(description="List of artifacts.")]
+    artifacts: Annotated[list[Artifact], Field(description="List of artifacts.")] = []
     project: Annotated[str, Field(description="Project name.")]
     """Unique name of project."""
     provides: Annotated[BoltProvides, Field(default_factory=BoltProvides)]
