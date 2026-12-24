@@ -31,13 +31,20 @@ class ResourceInstance(BaseModel):
 
 
 class _BaseServiceResourceTransport(BaseModel):
-    service: Annotated[str, Field(description="Unique identifier of service.", title="Service Name")]
+    service: Annotated[
+        str,
+        Field(
+            description="Unique identifier of service where a Resource Management API is available.",
+            title="Service Name",
+        ),
+    ]
+    """Unique identifier of service where a Resource management API is available."""
 
 
 class RESTProvidedResourceTransport(_BaseServiceResourceTransport):
     """Resource Provider communication via REST."""
 
-    path: Annotated[str, Field(description="HTTP path.")]
+    path: Annotated[str, Field(description="HTTP path where the Resource Management REST API is available.")]
 
 
 class ProvidedResourceTransportMethod(BaseOneOfModel):

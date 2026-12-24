@@ -355,11 +355,25 @@ async def transport_resource_provider(
     *,
     externalized: bool = False,
 ) -> ResourceProvider:
-    """Create a Transport to communicate with a Resource Provider."""
+    """Transport a `ResolvedProvidedResource` with its defined transport method into a `ResourceProvider` that can be used for lifecycle management.
+
+    Args:
+        adapter: An `InfrastructureAdapter` that will use the transported `ResourceProvider`.
+        environment: An execution `Environment`.
+        resolved_provided_resource: The `ResolvedProvidedResource` the `ResourceProvider` manages.
+        externalized: Indicates if communication is internal or external to the environment.
+
+    Raises:
+        NotImplementedError: Attempting to transport unsupported methods.
+        ValueError: Attempting to transport a Resource that doesn't have a defined transport method.
+
+    Returns:
+        `ResourceProvider` capable of remote communication.
+    """
     provided_resource = resolved_provided_resource.provided_resource
 
     if not provided_resource.transport:
-        raise ValueError()
+        raise ValueError("Not transportable.")
 
     artifact_ref = resolved_provided_resource.artifact_ref
     if rest_transport := provided_resource.transport.rest:
@@ -382,7 +396,8 @@ async def transport_resource_provider(
             f"{protocol}://{location.host}:{location.port}{location.path}{rest_transport.path}",
         )
 
-    raise ValueError()
+    else:
+        raise NotImplementedError("Not yet implemented.")
 
 
 async def resolve_artifact_resource_requirements(adapter: InfrastructureAdapter, environment: Environment, bolt: Bolt):

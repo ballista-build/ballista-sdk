@@ -29,6 +29,7 @@ AliasField = Field(
 
 class BaseNamedModel(ABC, BaseModel):
     name: Annotated[str, NameField]
+    """Unique name."""
     description: Annotated[str | None, Field(description="Human-readable description of object.")] = None
     title: str | None = Field(
         default_factory=lambda data: data.get("name"), description="Human-readable title of object."

@@ -233,20 +233,6 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
             service_types=service_types,
         )
 
-    async def get_bolts_for_resources(self, environment: Environment, bolt):
-        bolts = []
-
-        deque = []
-        for a in bolt.artifacts:
-            pass
-
-        return bolts
-
-    async def provision_resources(self, environment: Environment, artifact, resource_requirement) -> list:
-        # Turn on loaded bolts that are needed for resource providers
-        # Call
-        return []
-
     async def resolve_artifact_reference(self, environment: Environment, artifact_ref: ArtifactReference) -> Artifact:
         return BoltInspector.resolve_artifact_reference(self._bolts, artifact_ref)
 

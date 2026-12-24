@@ -22,6 +22,7 @@ class Bolt(BaseModel, frozen=True):
     ] = "v1"
     artifacts: Annotated[list[Artifact], Field(description="List of artifacts.")]
     project: Annotated[str, Field(description="Project name.")]
+    """Unique name of project."""
     provides: Annotated[BoltProvides, Field(default_factory=BoltProvides)]
     version: Annotated[
         str,
