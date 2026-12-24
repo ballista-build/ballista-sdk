@@ -114,13 +114,12 @@ class ProvidedResource(BaseNamedModel):
 
 
 class VirtualProvidedResource(BaseModel):
-    """A static IPv4 address for a ProvidedResource, pretending to be executed in an Artifact. The address is expected to be external.
+    """A ProvidedResource pretending to be executed in an Artifact.
 
     The ProvidedResource.transport is required.
     """
 
     artifact: str
-    ipv4_address: str
     resource: ProvidedResource
 
 
