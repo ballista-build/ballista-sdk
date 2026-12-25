@@ -126,30 +126,44 @@ async def test_list_provided_resources(
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
 
-    provided_resources = {
-        rpr.artifact_ref: rpr.provided_resource
-        async for rpr in infrastructure_adapter.list_provided_resources(environment)
-    }
-    expected_provided_resources = {
-        rpr.artifact_ref: rpr.provided_resource async for rpr in BoltInspector.list_provided_resources(expected_bolts)
-    }
+    filters = [(None, None, None)]
+    for bolt in expected_bolts:
+        filters.append(([bolt.project], None, None))
 
-    assert provided_resources == expected_provided_resources
+        for artifact in bolt.artifacts:
+            filters.append((None, [artifact.name], None))
+            filters.append(([bolt.project], [artifact.name], None))
 
-    for expected_bolt in expected_bolts:
-        with subtests.test(project_name=expected_bolt.project):
+            if not artifact.execution:
+                continue
+
+            for resource in artifact.execution.provides.resources:
+                filters.append((None, None, [resource.name]))
+                filters.append((None, [artifact.name], [resource.name]))
+                filters.append(([bolt.project], [artifact.name], [resource.name]))
+
+    for project_names, artifact_names, resource_names in filters:
+        with subtests.test(project_names=project_names, artifact_names=artifact_names, resource_names=resource_names):
             expected_provided_resources = {
                 rpr.artifact_ref: rpr.provided_resource
-                async for rpr in BoltInspector.list_provided_resources([expected_bolt])
+                async for rpr in BoltInspector.list_provided_resources(
+                    expected_bolts,
+                    project_names=project_names,
+                    artifact_names=artifact_names,
+                    resource_names=resource_names,
+                )
             }
-            filtered_provided_resources = {
+            provided_resources = {
                 rpr.artifact_ref: rpr.provided_resource
                 async for rpr in infrastructure_adapter.list_provided_resources(
-                    environment, project_names=[expected_bolt.project]
+                    environment,
+                    project_names=project_names,
+                    artifact_names=artifact_names,
+                    resource_names=resource_names,
                 )
             }
 
-            assert filtered_provided_resources == expected_provided_resources
+            assert provided_resources == expected_provided_resources
 
 
 async def test_list_provided_services(
@@ -159,32 +173,42 @@ async def test_list_provided_services(
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
 
-    # Unfiltered, compare only the artifact references and ProvidedService; ServiceLocation can vary between adapters.
-    provided_services = {
-        rps.artifact_ref: rps.provided_service
-        async for rps in infrastructure_adapter.list_provided_services(environment)
-    }
-    expected_provided_services = {
-        rps.artifact_ref: rps.provided_service async for rps in BoltInspector.list_provided_services(expected_bolts)
-    }
+    filters = [(None, None, None)]
+    for bolt in expected_bolts:
+        filters.append(([bolt.project], None, None))
 
-    assert provided_services == expected_provided_services
+        for artifact in bolt.artifacts:
+            filters.append((None, [artifact.name], None))
+            filters.append(([bolt.project], [artifact.name], None))
 
-    for expected_bolt in expected_bolts:
-        with subtests.test(project_name=expected_bolt.project):
+            if not artifact.execution:
+                continue
+
+            for service in artifact.execution.provides.services:
+                filters.append((None, None, [service.name]))
+                filters.append((None, [artifact.name], [service.name]))
+                filters.append(([bolt.project], [artifact.name], [service.name]))
+
+    for project_names, artifact_names, service_names in filters:
+        with subtests.test(project_names=project_names, artifact_names=artifact_names, service_names=service_names):
             expected_provided_services = {
                 rps.artifact_ref: rps.provided_service
-                async for rps in BoltInspector.list_provided_services([expected_bolt])
-            }
-
-            filtered_provided_services = {
-                rps.artifact_ref: rps.provided_service
-                async for rps in infrastructure_adapter.list_provided_services(
-                    environment, project_names=[expected_bolt.project]
+                async for rps in BoltInspector.list_provided_services(
+                    expected_bolts,
+                    project_names=project_names,
+                    artifact_names=artifact_names,
+                    service_names=service_names,
                 )
             }
 
-            assert filtered_provided_services == expected_provided_services
+            provided_services = {
+                rps.artifact_ref: rps.provided_service
+                async for rps in infrastructure_adapter.list_provided_services(
+                    environment, project_names=project_names, artifact_names=artifact_names, service_names=service_names
+                )
+            }
+
+            assert provided_services == expected_provided_services
 
 
 async def test_list_resource_requirements(

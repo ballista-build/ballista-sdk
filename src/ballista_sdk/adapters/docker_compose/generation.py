@@ -145,6 +145,7 @@ class DockerComposeInfrastructureGenerator:
                 ]
 
                 provider_service_name = f"ballista-resource-{req.project_name}-{req.resource_name}"
+                # TODO: Need to factor the resource uniqueness into the name
                 compose_service.depends_on[provider_service_name] = {"condition": "service_healthy"}
 
                 options = {

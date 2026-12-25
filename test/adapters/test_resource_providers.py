@@ -8,8 +8,7 @@ import pytest
 
 from ballista_sdk.adapters import ResourceProvider
 from ballista_sdk.adapters.exceptions import ResourceAlreadyExists, ResourceNotFound
-from ballista_sdk.adapters.infrastructure import ArtifactReference
-from ballista_sdk.adapters.primitives import ProvidedResourceReference
+from ballista_sdk.adapters.primitives import ArtifactReference, ProvidedResourceReference
 from ballista_sdk.adapters.resources.rest import RESTResourceProviderTransport
 from ballista_sdk.api.v1 import (
     Environment,

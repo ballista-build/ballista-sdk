@@ -282,9 +282,9 @@ class BoltInspector:
                 continue
 
             for vpr in bolt.provides.resources:
-                if artifact_names and vpr.artifact in artifact_names:
+                if artifact_names and vpr.artifact not in artifact_names:
                     continue
-                elif resource_names and vpr.resource.name in resource_names:
+                elif resource_names and vpr.resource.name not in resource_names:
                     continue
 
                 yield ResolvedProvidedResource(
@@ -310,9 +310,9 @@ class BoltInspector:
                 continue
 
             for vps in bolt.provides.services:
-                if artifact_names and vps.artifact in artifact_names:
+                if artifact_names and vps.artifact not in artifact_names:
                     continue
-                elif service_names and vps.service.name in service_names:
+                elif service_names and vps.service.name not in service_names:
                     continue
 
                 yield ResolvedProvidedService(
