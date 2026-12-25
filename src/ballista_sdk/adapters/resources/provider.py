@@ -126,7 +126,13 @@ class ResourceProvider[R: ResourceInstance = ResourceInstance](Protocol):
 
         Resource can be destroyed while it is `PROVISIONING`, `AVAILABLE`, or `UNHEALTHY`.
 
+        Args:
+            environment: `Environment` artifact is executed.
+            artifact_ref: `ArtifactReference` that has access to the resource.
+            resource: Resource to destroy.
+            force: When `True`, a found Resource's status and dependent artifacts are ignored.
+
         Raises:
             ResourceNotFound: Resource could not be found to destroy.
-            ResourceHasDependents: Resource has dependencies and can not be destroyed.
+            ResourceHasDependents: Resource has dependent artifacts and cannot be destroyed.
         """

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable
+from collections.abc import AsyncIterable, Collection, Iterable
 from typing import Protocol
 
 from ballista_sdk.api.v1 import (
@@ -66,18 +66,18 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         """Start an interactive development session that automatically builds, deploys, and tears down the Bolt."""
         ...
 
-    async def list_provided_resources(
+    def list_provided_resources(
         self,
         environment: E,
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
-    ) -> Iterable[ResolvedProvidedResource]:
+    ) -> AsyncIterable[ResolvedProvidedResource]:
         """List resolved `ProvidedResource`s in the specified `Environment`."""
         ...
 
-    async def list_provided_services(
+    def list_provided_services(
         self,
         environment: E,
         *,
@@ -86,11 +86,11 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         service_names: Collection[str] | None = None,
         service_types: Collection[ServiceType] | None = None,
         externalized: bool = False,
-    ) -> Iterable[ResolvedProvidedService]:
+    ) -> AsyncIterable[ResolvedProvidedService]:
         """List resolved `ProvidedService`s in the specified `Environment`."""
         ...
 
-    async def list_resource_requirements(
+    def list_resource_requirements(
         self,
         environment: E,
         *,
@@ -98,11 +98,11 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         artifact_names: Collection[str] | None = None,
         resource_project_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
-    ) -> Iterable[tuple[ArtifactReference, ProvidedResourceReference]]:
+    ) -> AsyncIterable[tuple[ArtifactReference, ProvidedResourceReference]]:
         """List Resources required by other Artifacts in the specified `Environment`."""
         ...
 
-    async def list_service_requirements(
+    def list_service_requirements(
         self,
         environment: E,
         *,
@@ -112,7 +112,7 @@ class InfrastructureAdapter[E: Environment = Environment](BoltRepository[E], Pro
         service_artifact_names: Collection[str] | None = None,
         service_names: Collection[str] | None = None,
         service_types: Collection[ServiceType] | None = None,
-    ) -> Iterable[tuple[ArtifactReference, ProvidedServiceReference]]:
+    ) -> AsyncIterable[tuple[ArtifactReference, ProvidedServiceReference]]:
         """List Services required by other Artifacts in the specified `Environment`."""
         ...
 
@@ -348,9 +348,9 @@ async def pair_resource_settings_with_values(
     ]
 
 
-async def transport_resource_provider(
-    adapter: InfrastructureAdapter,
-    environment: Environment,
+async def transport_resource_provider[E: Environment](
+    adapter: InfrastructureAdapter[E],
+    environment: E,
     resolved_provided_resource: ResolvedProvidedResource,
     *,
     externalized: bool = False,
@@ -400,35 +400,9 @@ async def transport_resource_provider(
         raise NotImplementedError("Not yet implemented.")
 
 
-async def resolve_artifact_resource_requirements(adapter: InfrastructureAdapter, environment: Environment, bolt: Bolt):
-    resource_providers: dict[ProvidedResourceReference, ResolvedProvidedResource] = {}
-
-    for artifact in bolt.artifacts:
-        if not artifact.execution:
-            continue
-
-        for resource_requirement in artifact.execution.requires.resources:
-            provided_resource_ref = ProvidedResourceReference(
-                project_name=resource_requirement.project_name,
-                resource_name=resource_requirement.resource_name,
-            )
-
-            if provided_resource_ref not in resource_providers:
-                # Attempt to resolve from the Bolt first.
-                try:
-                    resolution = BoltInspector.resolve_resource_requirement([bolt], resource_requirement)
-
-                except ProvidedResourceNotFound:
-                    resolution = await adapter.resolve_resource_requirement(environment, resource_requirement)
-
-                resource_providers[provided_resource_ref] = resolution
-
-    return resource_providers
-
-
-async def resolve_artifact_requirements(
-    adapter: InfrastructureAdapter,
-    environment: Environment,
+async def resolve_artifact_requirements[E: Environment](
+    adapter: InfrastructureAdapter[E],
+    environment: E,
     bolt: Bolt,
     *,
     externalized: bool = False,
@@ -436,6 +410,12 @@ async def resolve_artifact_requirements(
     dict[ProvidedResourceReference, ResolvedProvidedResource],
     dict[ProvidedServiceReference, ResolvedProvidedService],
 ]:
+    """Resolve all the required Resources and Services in the specified `Bolt`.
+
+    Raises:
+        ProvidedResourceNotFound: A required `ProvidedResource` was not found.
+        ProvidedServiceNotFound: A required `ProvidedService` was not found.
+    """
     resource_providers: dict[ProvidedResourceReference, ResolvedProvidedResource] = {}
     service_providers: dict[ProvidedServiceReference, ResolvedProvidedService] = {}
 
@@ -458,7 +438,7 @@ async def resolve_artifact_requirements(
             if provided_resource_ref not in resource_providers:
                 # Attempt to resolve from the Bolt first.
                 try:
-                    resolution = BoltInspector.resolve_resource_requirement([bolt], resource_requirement)
+                    resolution = await BoltInspector.resolve_resource_requirement([bolt], resource_requirement)
 
                 except ProvidedResourceNotFound:
                     resolution = await adapter.resolve_resource_requirement(environment, resource_requirement)
@@ -478,7 +458,7 @@ async def resolve_artifact_requirements(
             if provided_service_reference not in service_providers:
                 # Attempt to resolve from the Bolt first.
                 try:
-                    resolution = BoltInspector.resolve_service_requirement(
+                    resolution = await BoltInspector.resolve_service_requirement(
                         [bolt],
                         service_requirement,
                         environment=environment,

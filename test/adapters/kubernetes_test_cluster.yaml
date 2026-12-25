@@ -16,7 +16,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   annotations:
-    ballista.build/artifact-json: '{"name":"resource-providers","execution":{"provides":{"resources":[{"name":"database","description":"PostgreSQL Database","title":"PostgreSQL Database","instance_id_fields":["name"],"linked":{"services":[{"postgres":{"server":"postgres"}}]},"prefix":"POSTGRES","requirements":{"properties":{"name":{"type":"string"}},"required":["name"]},"secrets":[{"name":"name","description":"Name of database","title":"Database","type":"string"},{"name":"username","description":"Login username to access database","title":"Username","type":"string"},{"name":"password","description":"Login password to access database","title":"Password","type":"string"}],"transport":{"rest":{"service":"rest","path":"/resources"}}}],"services":[{"name":"rest","http":8000}]},"requires":{"services":[{"postgres":{"server":"postgres"}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
+    ballista.build/artifact-json: '{"name":"resource-providers","execution":{"provides":{"healthchecks":{"alive":{"exec":{"commands":["pg_isready -U $POSTGRES_USER"],"shell":true}},"ready":{"exec":{"commands":["pg_isready -U $POSTGRES_USER"],"shell":true}},"started":{"exec":{"commands":["pg_isready -U $POSTGRES_USER"],"shell":true}}},"resources":[{"name":"database","description":"Database existing in Postgres.","title":"PostgreSQL Database","configs":[{"name":"name","description":"Name of Postgres database.","title":"Database","type":"string","required":true}],"linked":{"services":[{"postgres":{"server":"postgres"}}]},"prefix":"POSTGRES","requirements":{"properties":{"name":{"type":"string","title":"Database","description":"Database name."}},"required":["name"]},"secrets":[{"name":"username","description":"Login username to access database.","title":"Username","type":"string"},{"name":"password","description":"Login password to access database.","title":"Password","type":"string"}],"transport":{"rest":{"service":"rest","path":"/resources"}}}],"services":[{"name":"rest","http":8000}]},"requires":{"secrets":[{"name":"postgres-user","description":"Username for the service account.","type":"string"},{"name":"postgres-password","description":"Password for the service account.","type":"string"}],"services":[{"postgres":{"server":{"postgres":{"alias":{"host":"ALIASED_HOST","port":"CHANGED_PORT"}}}}}]}},"type":{"docker_image":{"image":"hello-world:latest"}}}'
   labels:
     app.kubernetes.io/instance: resource-providers-18.1
     app.kubernetes.io/managed-by: Ballista
@@ -270,7 +270,7 @@ apiVersion: v1
 kind: Service
 metadata:
   annotations:
-    ballista.build/service-json: '{"name":"rest","tcp":8000}'
+    ballista.build/service-json: '{"name":"rest","http":8000}'
   labels:
     app.kubernetes.io/instance: resource-providers-18.1
     app.kubernetes.io/managed-by: Ballista

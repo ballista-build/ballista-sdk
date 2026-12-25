@@ -5,7 +5,12 @@ from typing import Any
 import httpx2
 from httpx2 import codes as httpx2_status_codes
 
-from ballista_sdk.adapters.exceptions import ProvidedResourceException, ResourceAlreadyExists, ResourceNotFound
+from ballista_sdk.adapters.exceptions import (
+    ProvidedResourceException,
+    ResourceAlreadyExists,
+    ResourceHasDependents,
+    ResourceNotFound,
+)
 from ballista_sdk.adapters.primitives import ArtifactReference, ProvidedResourceReference
 from ballista_sdk.api.v1 import (
     Environment,
@@ -162,6 +167,13 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
 
             return response.triggers_reprovision
 
+        except httpx2.HTTPStatusError as e:
+            if e.response.status_code == httpx2_status_codes.NOT_FOUND:
+                raise ResourceNotFound(artifact_ref, self.provided_resource_ref, resource)
+
+            else:
+                raise ProvidedResourceException(self.provided_resource_ref) from e
+
         except httpx2.HTTPError as e:
             raise ProvidedResourceException(self.provided_resource_ref)
 
@@ -209,7 +221,7 @@ class RESTResourceProviderTransport[R: ResourceInstance = ResourceInstance](Reso
                 raise ResourceNotFound(artifact_ref, self.provided_resource_ref, resource)
 
             elif e.response.status_code == httpx2_status_codes.CONFLICT:
-                raise ResourceAlreadyExists(artifact_ref, self.provided_resource_ref, resource)
+                raise ResourceHasDependents(artifact_ref, self.provided_resource_ref, resource)
 
             else:
                 raise ProvidedResourceException(self.provided_resource_ref) from e

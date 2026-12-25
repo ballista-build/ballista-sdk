@@ -1,4 +1,4 @@
-from collections.abc import Collection, Iterable
+from collections.abc import AsyncIterable, Collection
 from typing import Protocol
 
 from ballista_sdk.api.v1 import Artifact, ArtifactType, Bolt, Environment
@@ -25,7 +25,7 @@ class BoltRepository[E: Environment = Environment](Protocol):
         """
         ...
 
-    async def list_artifacts(
+    def list_artifacts(
         self,
         environment: E,
         *,
@@ -33,28 +33,28 @@ class BoltRepository[E: Environment = Environment](Protocol):
         artifact_names: Collection[str] | None = None,
         buildable: bool | None = None,
         executable: bool | None = None,
-    ) -> Iterable[ArtifactReference]:
-        """List Artifacts from the specified Environments."""
+    ) -> AsyncIterable[ArtifactReference]:
+        """List `ArtifactReference`s from the specified `Environment`."""
         ...
 
-    async def list_artifact_types(self, environment: E) -> Iterable[ArtifactType]:
-        """List ArtifactTypes available in the specified Environments."""
+    def list_artifact_types(self, environment: E) -> AsyncIterable[ArtifactType]:
+        """List `ArtifactType`s available in the specified `Environment`."""
         ...
 
-    async def list_bolts(
+    def list_bolts(
         self, environment: E, *, project_names: Collection[str] | None = None
-    ) -> Iterable[BoltReference]:
-        """List BoltReferences from the specified Environments."""
+    ) -> AsyncIterable[BoltReference]:
+        """List `BoltReference`s from the specified `Environment`."""
         ...
 
-    async def list_projects(
+    def list_projects(
         self, environment: E, *, project_names: Collection[str] | None = None
-    ) -> Iterable[ProjectReference]:
-        """List ProjectReferences from the specified Environments."""
+    ) -> AsyncIterable[ProjectReference]:
+        """List `ProjectReference`s from the specified `Environment`."""
         ...
 
     async def remove(self, environment: E, bolt: Bolt, *, wait: bool = False):
-        """Remove a Bolt from the specified Environment."""
+        """Remove a `Bolt` from the specified `Environment`."""
         ...
 
     async def resolve_artifact_reference(self, environment: E, artifact_ref: ArtifactReference) -> Artifact:

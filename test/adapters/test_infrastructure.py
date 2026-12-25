@@ -1,3 +1,4 @@
+import asyncio
 from unittest import mock
 
 import pytest
@@ -16,10 +17,18 @@ from ballista_sdk.adapters.infrastructure import (
     pair_resource_settings_with_values,
     transport_resource_provider,
 )
-from ballista_sdk.adapters.primitives import BoundArtifactSetting, BoundResourceSetting, ProvidedResourceReference
+from ballista_sdk.adapters.inspector import BoltInspector
+from ballista_sdk.adapters.primitives import (
+    BoltReference,
+    BoundArtifactSetting,
+    BoundResourceSetting,
+    ProjectReference,
+    ProvidedResourceReference,
+)
 from ballista_sdk.adapters.resources.provider import ResourceProvider
 from ballista_sdk.adapters.resources.rest import RESTResourceProviderTransport
 from ballista_sdk.api.v1 import (
+    ArtifactType,
     Bolt,
     Environment,
     EnvironmentTier,
@@ -45,6 +54,21 @@ def test_get_development_environment(
     assert local_environment.title == title
 
 
+@pytest.mark.skip  # Skipping this as it takes a lot to setup
+async def test_deploy(
+    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter], fixture_bolt_v1: Bolt
+):
+    environment, adapter = environment_with_infrastructure_adapter
+
+    # Project, Bolt, and Artifact should not be present
+    async with asyncio.timeout(10):
+        await adapter.deploy(environment, fixture_bolt_v1, wait=True)
+
+    # Project, Bolt, and Artifact should now be present
+
+    await adapter.remove(environment, fixture_bolt_v1, wait=True)
+
+
 async def test_transport_resource_provider(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
     resolved_postgres_database_resource: ResolvedProvidedResource,
@@ -57,7 +81,152 @@ async def test_transport_resource_provider(
     assert isinstance(transport, RESTResourceProviderTransport)
 
 
-async def test_resolve_artifact(
+async def test_list_artifacts(
+    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter], expected_bolts: list[Bolt]
+):
+    environment, infrastructure_adapter = environment_with_infrastructure_adapter
+    artifacts = [ar async for ar in infrastructure_adapter.list_artifacts(environment)]
+
+    artifact_count = len(artifacts)
+
+    assert artifact_count > 0
+    assert artifact_count == len([a for bolt in expected_bolts for a in bolt.artifacts if a.execution])
+
+
+async def test_list_artifact_types(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
+    environment, infrastructure_adapter = environment_with_infrastructure_adapter
+    # Only DockerImage is supported right now.
+    artifact_types = {at async for at in infrastructure_adapter.list_artifact_types(environment)}
+
+    assert artifact_types == {ArtifactType(name="docker_image", title="Docker Image")}
+
+
+async def test_list_bolts(
+    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter], expected_bolts: list[Bolt]
+):
+    environment, infrastructure_adapter = environment_with_infrastructure_adapter
+    bolts = {br async for br in infrastructure_adapter.list_bolts(environment)}
+
+    assert bolts == {BoltReference(b.project, b.version) for b in expected_bolts}
+
+
+async def test_list_projects(
+    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter], expected_bolts: list[Bolt]
+):
+    environment, infrastructure_adapter = environment_with_infrastructure_adapter
+    projects = {pr async for pr in infrastructure_adapter.list_projects(environment)}
+
+    assert projects == {ProjectReference(bolt.project) for bolt in expected_bolts}
+
+
+async def test_list_provided_resources(
+    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
+    expected_bolts: list[Bolt],
+    subtests: pytest.Subtests,
+):
+    environment, infrastructure_adapter = environment_with_infrastructure_adapter
+
+    provided_resources = {
+        rpr.artifact_ref: rpr.provided_resource
+        async for rpr in infrastructure_adapter.list_provided_resources(environment)
+    }
+    expected_provided_resources = {
+        rpr.artifact_ref: rpr.provided_resource async for rpr in BoltInspector.list_provided_resources(expected_bolts)
+    }
+
+    assert provided_resources == expected_provided_resources
+
+    for expected_bolt in expected_bolts:
+        with subtests.test(project_name=expected_bolt.project):
+            expected_provided_resources = {
+                rpr.artifact_ref: rpr.provided_resource
+                async for rpr in BoltInspector.list_provided_resources([expected_bolt])
+            }
+            filtered_provided_resources = {
+                rpr.artifact_ref: rpr.provided_resource
+                async for rpr in infrastructure_adapter.list_provided_resources(
+                    environment, project_names=[expected_bolt.project]
+                )
+            }
+
+            assert filtered_provided_resources == expected_provided_resources
+
+
+async def test_list_provided_services(
+    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
+    expected_bolts: list[Bolt],
+    subtests: pytest.Subtests,
+):
+    environment, infrastructure_adapter = environment_with_infrastructure_adapter
+
+    # Unfiltered, compare only the artifact references and ProvidedService; ServiceLocation can vary between adapters.
+    provided_services = {
+        rps.artifact_ref: rps.provided_service
+        async for rps in infrastructure_adapter.list_provided_services(environment)
+    }
+    expected_provided_services = {
+        rps.artifact_ref: rps.provided_service async for rps in BoltInspector.list_provided_services(expected_bolts)
+    }
+
+    assert provided_services == expected_provided_services
+
+    for expected_bolt in expected_bolts:
+        with subtests.test(project_name=expected_bolt.project):
+            expected_provided_services = {
+                rps.artifact_ref: rps.provided_service
+                async for rps in BoltInspector.list_provided_services([expected_bolt])
+            }
+
+            filtered_provided_services = {
+                rps.artifact_ref: rps.provided_service
+                async for rps in infrastructure_adapter.list_provided_services(
+                    environment, project_names=[expected_bolt.project]
+                )
+            }
+
+            assert filtered_provided_services == expected_provided_services
+
+
+async def test_list_resource_requirements(
+    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
+):
+    environment, infrastructure_adapter = environment_with_infrastructure_adapter
+    required_resources = [
+        rr async for rr in infrastructure_adapter.list_resource_requirements(environment, project_names=["test-app"])
+    ]
+
+    assert len(required_resources) > 0
+
+    for artifact_ref, provided_resource_ref in required_resources:
+        assert artifact_ref.project_name in {"test-app"}
+        assert artifact_ref.artifact_name in {"api"}
+        assert artifact_ref.version == "1.0.0"
+
+        assert provided_resource_ref.project_name in {"postgres"}
+        assert provided_resource_ref.resource_name in {"database"}
+
+
+async def test_list_service_requirements(
+    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
+):
+    environment, infrastructure_adapter = environment_with_infrastructure_adapter
+    required_services = [
+        sr async for sr in infrastructure_adapter.list_service_requirements(environment, project_names=["test-app"])
+    ]
+
+    assert len(required_services) > 0
+
+    for artifact_ref, provided_service_ref in required_services:
+        assert artifact_ref.project_name in {"test-app"}
+        assert artifact_ref.artifact_name in {"api"}
+        assert artifact_ref.version == "1.0.0"
+
+        assert provided_service_ref.project_name in {"postgres"}
+        assert provided_service_ref.artifact_name in {"server"}
+        assert provided_service_ref.service_name in {"postgres"}
+
+
+async def test_resolve_artifact_reference(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter], postgres_bolt: Bolt
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
@@ -68,7 +237,7 @@ async def test_resolve_artifact(
     assert resolved_artifact in postgres_bolt.artifacts
 
 
-async def test_resolve_artifact_not_found(
+async def test_resolve_artifact_reference_not_found(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter], subtests: pytest.Subtests
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
@@ -81,7 +250,31 @@ async def test_resolve_artifact_not_found(
             await infrastructure_adapter.resolve_artifact_reference(environment, artifact_ref)
 
 
-async def test_resolve_resource(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
+async def test_resolve_bolt_reference(
+    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
+    expected_bolts: list[Bolt],
+    subtests: pytest.Subtests,
+):
+    environment, infrastructure_adapter = environment_with_infrastructure_adapter
+    for expected_bolt in expected_bolts:
+        bolt_reference = BoltReference(project_name=expected_bolt.project, version=expected_bolt.version)
+        with subtests.test(bolt_reference=bolt_reference):
+            bolt = await infrastructure_adapter.resolve_bolt_reference(environment, bolt_reference)
+
+            # Do some roundabout assertions here, as the Kubernetes adapter is not guaranteeing the exact order Bolt YAML.
+            assert expected_bolt.project == bolt.project
+            assert expected_bolt.version == bolt.version
+
+            for artifact in expected_bolt.artifacts:
+                assert artifact in bolt.artifacts
+
+            for artifact in bolt.artifacts:
+                assert artifact in expected_bolt.artifacts
+
+
+async def test_resolve_resource_requirement(
+    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
+):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
     requirement = ResourceRequirement.model_validate({"postgres": {"database": {"name": "my_database"}}})
     resolved = await infrastructure_adapter.resolve_resource_requirement(environment, requirement)
@@ -92,7 +285,7 @@ async def test_resolve_resource(environment_with_infrastructure_adapter: tuple[E
     )
 
 
-async def test_resolve_resource_not_found(
+async def test_resolve_resource_requirement_not_found(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
     subtests: pytest.Subtests,
 ):
@@ -105,7 +298,7 @@ async def test_resolve_resource_not_found(
             await infrastructure_adapter.resolve_resource_requirement(environment, requirement)
 
 
-async def test_resolve_service(
+async def test_resolve_service_requirement(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter], subtests: pytest.Subtests
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
@@ -124,7 +317,7 @@ async def test_resolve_service(
             await infrastructure_adapter.resolve_service_requirement(environment, requirement)
 
 
-async def test_resolve_service_not_found(
+async def test_resolve_service_requirement_not_found(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter], subtests: pytest.Subtests
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
@@ -135,105 +328,6 @@ async def test_resolve_service_not_found(
     ]:
         with subtests.test(requirement=requirement), pytest.raises(ProvidedServiceNotFound):
             await infrastructure_adapter.resolve_service_requirement(environment, requirement)
-
-
-async def test_list_artifacts(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
-    environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    artifacts = list(await infrastructure_adapter.list_artifacts(environment))
-
-    assert len(artifacts) > 0
-
-
-async def test_list_bolts(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
-    environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    bolts = list(await infrastructure_adapter.list_bolts(environment))
-
-    assert len(bolts) > 0
-
-
-async def test_list_projects(environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter]):
-    environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    projects = list(await infrastructure_adapter.list_projects(environment, project_names=["postgres"]))
-
-    assert len(projects) > 0
-
-    for project in projects:
-        assert project is not None
-        assert project.project_name == "postgres"
-
-
-async def test_list_provided_resources(
-    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
-):
-    environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    provided_resources = list(
-        await infrastructure_adapter.list_provided_resources(environment, project_names=["postgres"])
-    )
-
-    assert len(provided_resources) > 0
-
-    for provided_resource in provided_resources:
-        assert provided_resource is not None
-        assert provided_resource.provided_resource.name == "database"
-        assert provided_resource.artifact_ref.project_name == "postgres"
-        assert provided_resource.artifact_ref.artifact_name in {"server", "resource-providers"}
-        assert provided_resource.artifact_ref.version == "18.1"
-
-
-async def test_list_provided_services(
-    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
-):
-    environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    provided_services = list(
-        await infrastructure_adapter.list_provided_services(environment, project_names=["postgres"])
-    )
-
-    assert len(provided_services) > 0
-
-    for provided_service in provided_services:
-        assert provided_service is not None
-        assert provided_service.artifact_ref.project_name == "postgres"
-        assert provided_service.artifact_ref.artifact_name in {"server", "resource-providers"}
-        assert provided_service.artifact_ref.version == "18.1"
-
-
-async def test_list_resource_requirements(
-    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
-):
-    environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    required_resources = list(
-        await infrastructure_adapter.list_resource_requirements(environment, project_names=["test-app"])
-    )
-
-    assert len(required_resources) > 0
-
-    for artifact_ref, provided_resource_ref in required_resources:
-        assert artifact_ref.project_name in {"test-app"}
-        assert artifact_ref.artifact_name in {"api"}
-        assert artifact_ref.version == "1.0.0"
-
-        assert provided_resource_ref.project_name in {"postgres"}
-        assert provided_resource_ref.resource_name in {"database"}
-
-
-async def test_list_service_requirements(
-    environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
-):
-    environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    required_services = list(
-        await infrastructure_adapter.list_service_requirements(environment, project_names=["test-app"])
-    )
-
-    assert len(required_services) > 0
-
-    for artifact_ref, provided_service_ref in required_services:
-        assert artifact_ref.project_name in {"test-app"}
-        assert artifact_ref.artifact_name in {"api"}
-        assert artifact_ref.version == "1.0.0"
-
-        assert provided_service_ref.project_name in {"postgres"}
-        assert provided_service_ref.artifact_name in {"server"}
-        assert provided_service_ref.service_name in {"postgres"}
 
 
 @pytest.mark.unit

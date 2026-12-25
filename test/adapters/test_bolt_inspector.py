@@ -1,7 +1,7 @@
 from ballista_sdk.adapters.inspector import BoltInspector
 
 
-def test_collect_required_projects():
+async def test_collect_required_projects():
     expected_required_projects = set()
 
-    assert BoltInspector.collect_required_projects([]) == expected_required_projects
+    assert {pr async for pr in BoltInspector.collect_required_projects([])} == expected_required_projects

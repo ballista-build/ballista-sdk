@@ -107,7 +107,12 @@ class MockResourceProvider(ResourceProvider):
     async def triggers_reprovision(
         self, environment: Environment, artifact_ref: ArtifactReference, resource: ResourceInstance
     ) -> bool:
-        return False
+        key = self._get_key(environment, artifact_ref, resource)
+
+        if key in self._resources:
+            return False
+
+        raise ResourceNotFound(artifact_ref, self.provided_resource_ref, resource)
 
     async def destroy_resource(
         self,
@@ -327,6 +332,22 @@ async def test_list_resources(
         )
         == other_list_count
     )
+
+
+async def test_triggers_reprovision(
+    artifact_ref: ArtifactReference,
+    resource: ResourceInstance,
+    environment: Environment,
+    test_resource_provider: ResourceProvider,
+):
+    # Doesn't exist yet
+    with pytest.raises(ResourceNotFound):
+        await test_resource_provider.triggers_reprovision(environment, artifact_ref, resource)
+
+    await _provision_resource_and_wait(test_resource_provider, environment, artifact_ref, resource)
+
+    would_trigger = await test_resource_provider.triggers_reprovision(environment, artifact_ref, resource)
+    assert would_trigger is False
 
 
 async def test_resource_update(
