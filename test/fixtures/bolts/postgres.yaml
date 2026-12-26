@@ -78,7 +78,7 @@ artifacts:
             transport:
               rest:
                 service: rest
-                path: /resources/database
+                path: /resources
         services:
           - name: rest
             http: 8000
@@ -92,8 +92,6 @@ artifacts:
             type: string
         services:
           - postgres:
-              server: postgres
-          - postgres:
               server:
                 postgres:
                   alias:
@@ -101,7 +99,6 @@ artifacts:
                     port: CHANGED_PORT
     type:
       docker_image:
-        build:
-          target: resource-providers
+        image: hello-world:latest
 project: postgres
 version: "18.1"

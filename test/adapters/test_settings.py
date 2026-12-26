@@ -21,7 +21,6 @@ from ballista_sdk.adapters.settings import SettingsAdapter
 from ballista_sdk.api.v1 import (
     ConfigRequirement,
     Environment,
-    ProvidedResource,
     ProvidedResourceConfig,
     ProvidedResourceSecret,
     ResourceInstance,

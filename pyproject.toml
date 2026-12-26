@@ -15,7 +15,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "aiohttp>=3.13.5",
+    "httpx2>=2.18.1",
     "kubernetes>=36.0,<37.0",
     "openapi-pydantic>=0.5.1",
     "pydantic>=2",
@@ -37,10 +37,10 @@ tests = ["pytest", "pytest-asyncio"]
 coverage = [{ include-group = "tests" }, "coverage[toml]"]
 dev = [
     { include-group = "coverage" },
-    "ruff",
     "fastapi",
     "kubernetes-stubs-elephant-fork>=36.0,<37.0",
     "pyrefly",
+    "ruff",
 ]
 
 [build-system]
@@ -68,7 +68,7 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = [
+extend-select = [
     "D",   # enforce pydocstyle
     "DOC", # enforce docs args and types
     "I",   # isort
@@ -88,7 +88,7 @@ max-returns = 6
 max-statements = 50
 
 [tool.ruff.lint.per-file-ignores]
-"test/**" = ["D"] # Ignore docstrings in tests
+"test/**" = ["D", "DOC"] # Ignore docstrings in tests
 
 
 [tool.pyrefly]

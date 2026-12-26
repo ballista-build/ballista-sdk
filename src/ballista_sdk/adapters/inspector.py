@@ -1,4 +1,4 @@
-from collections.abc import Collection, Iterable
+from collections.abc import AsyncGenerator, Collection, Iterable
 
 from ballista_sdk.api.v1 import (
     Artifact,
@@ -6,7 +6,6 @@ from ballista_sdk.api.v1 import (
     Environment,
     ExecutionParameters,
     ResourceRequirement,
-    ResourceStatus,
     ServiceRequirement,
     ServiceType,
 )
@@ -33,7 +32,7 @@ class BoltInspector:
     """Lists and resolves against Bolts."""
 
     @staticmethod
-    def collect_required_projects(bolts: Iterable[Bolt]) -> set[ProjectReference]:
+    async def collect_required_projects(bolts: Iterable[Bolt]) -> AsyncGenerator[ProjectReference]:
         """Collect ProjectReferences of all required resources and services."""
         projects: set[ProjectReference] = set()
         for bolt in bolts:
@@ -41,25 +40,25 @@ class BoltInspector:
                 if not artifact.execution:
                     continue
 
-                for resource in artifact.execution.requires.resources:
-                    projects.add(ProjectReference(resource.project_name))
+                for rs in artifact.execution.requires.resources + artifact.execution.requires.services:
+                    project_ref = ProjectReference(rs.project_name)
 
-                for service in artifact.execution.requires.services:
-                    projects.add(ProjectReference(service.project_name))
-
-        return projects
+                    # TODO: This can be prettier once PEP 828 is implemented in 3.16.
+                    if project_ref not in projects:
+                        projects.add(project_ref)
+                        yield project_ref
 
     @staticmethod
-    def list_artifacts(
+    async def list_artifacts(
         bolts: Iterable[Bolt],
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
         buildable: bool | None = None,
         executable: bool | None = None,
-    ) -> list[ArtifactReference]:
+    ) -> AsyncGenerator[ArtifactReference]:
         """List Artifacts in the specified Bolts."""
-        return [
+        for ar in [
             ArtifactReference(
                 project_name=bolt.project,
                 artifact_name=artifact.name,
@@ -70,92 +69,73 @@ class BoltInspector:
             for artifact in bolt.artifacts
             if (not artifact_names or artifact.name in artifact_names)
             and (executable is None or bool(artifact.execution) == executable)
-        ]
+        ]:
+            yield ar
 
     @staticmethod
-    def list_bolts(bolts: Iterable[Bolt], *, project_names: Collection[str] | None = None) -> list[BoltReference]:
+    async def list_bolts(
+        bolts: Iterable[Bolt], *, project_names: Collection[str] | None = None
+    ) -> AsyncGenerator[BoltReference]:
         """List BoltReferences in the specified Bolts."""
-        return [
+        for b in [
             BoltReference(project_name=bolt.project, version=bolt.version)
             for bolt in bolts
             if not project_names or bolt.project in project_names
-        ]
+        ]:
+            yield b
 
     @staticmethod
-    def list_projects(bolts: Iterable[Bolt], *, project_names: Collection[str] | None = None) -> list[ProjectReference]:
-        return [
+    async def list_projects(
+        bolts: Iterable[Bolt], *, project_names: Collection[str] | None = None
+    ) -> AsyncGenerator[ProjectReference]:
+        for p in [
             ProjectReference(project_name=bolt.project)
             for bolt in bolts
             if not project_names or bolt.project in project_names
-        ]
+        ]:
+            yield p
 
     @classmethod
-    def list_provided_resources(
+    async def list_provided_resources(
         cls,
         bolts: Iterable[Bolt],
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
-    ) -> list[ResolvedProvidedResource]:
+    ) -> AsyncGenerator[ResolvedProvidedResource]:
         """List ProvidedResources with the providing ArtifactReference in the specified Bolts."""
-        return [
-            ResolvedProvidedResource(
-                artifact_ref=ArtifactReference(
-                    project_name=bolt.project,
-                    artifact_name=artifact.name,
-                    version=bolt.version,
-                ),
-                provided_resource=resource,
-            )
-            for bolt in bolts
-            if not project_names or bolt.project in project_names
-            for artifact in bolt.artifacts
-            if artifact.execution
-            and artifact.execution.provides
-            and (not artifact_names or artifact.name in artifact_names)
-            for resource in artifact.execution.provides.resources
-            if not resource_names or resource.name in resource_names
-        ]
-
-    @staticmethod
-    def list_virtual_provided_services(
-        bolts: Iterable[Bolt],
-        *,
-        project_names: Collection[str] | None = None,
-        artifact_names: Collection[str] | None = None,
-        service_names: Collection[str] | None = None,
-        service_types: Collection[ServiceType] | None = None,
-    ) -> list[ResolvedProvidedService]:
-        provided_services = []
+        async for vpr in BoltInspector.list_virtual_provided_resources(
+            bolts, project_names=project_names, artifact_names=artifact_names, resource_names=resource_names
+        ):
+            yield vpr
 
         for bolt in bolts:
             if project_names and bolt.project not in project_names:
                 continue
 
-            provided_services.extend(
-                [
-                    ResolvedProvidedService(
+            for artifact in bolt.artifacts:
+                if artifact_names and artifact.name not in artifact_names:
+                    continue
+
+                if not artifact.execution or not artifact.execution.provides:
+                    continue
+
+                for resource in artifact.execution.provides.resources:
+                    if resource_names and resource.name not in resource_names:
+                        continue
+
+                    yield ResolvedProvidedResource(
                         artifact_ref=ArtifactReference(
                             project_name=bolt.project,
-                            artifact_name=vps.artifact,
+                            artifact_name=artifact.name,
                             version=bolt.version,
                         ),
-                        provided_service=vps.service,
-                        location=ServiceLocation(
-                            vps.ipv4_address, vps.service.service_path, vps.service.service_port, vps.service.use_tls
-                        ),
+                        provided_resource=resource,
                     )
-                    for vps in bolt.provides.services
-                    if (not artifact_names or vps.artifact in artifact_names)
-                    and (not service_names or vps.service.name in service_names)
-                ]
-            )
-
-        return provided_services
 
     @staticmethod
-    def list_provided_services(
+    async def list_provided_services(
         bolts: Iterable[Bolt],
         *,
         project_names: Collection[str] | None = None,
@@ -164,17 +144,17 @@ class BoltInspector:
         service_types: Collection[ServiceType] | None = None,
         environment: Environment | None = None,
         execution_parameters: ExecutionParameters | None = None,
-    ) -> list[ResolvedProvidedService]:
+    ) -> AsyncGenerator[ResolvedProvidedService]:
         """List ProvidedServices with the providing ArtifactReference in the specified Bolts."""
-        bolt_provided_virtual_services = BoltInspector.list_virtual_provided_services(
+        async for vps in BoltInspector.list_virtual_provided_services(
             bolts,
             project_names=project_names,
             artifact_names=artifact_names,
             service_names=service_names,
             service_types=service_types,
-        )
+        ):
+            yield vps
 
-        artifact_provided_services = []
         for bolt in bolts:
             if project_names and bolt.project not in project_names:
                 continue
@@ -207,32 +187,27 @@ class BoltInspector:
                         port = service_execution_parameters.port or port
                         use_tls = service_execution_parameters.use_tls or use_tls
 
-                    artifact_provided_services.append(
-                        ResolvedProvidedService(
-                            artifact_ref=ArtifactReference(
-                                project_name=bolt.project,
-                                artifact_name=artifact.name,
-                                version=bolt.version,
-                            ),
-                            provided_service=service,
-                            location=ServiceLocation(host, path, port, use_tls),
-                        )
+                    yield ResolvedProvidedService(
+                        artifact_ref=ArtifactReference(
+                            project_name=bolt.project,
+                            artifact_name=artifact.name,
+                            version=bolt.version,
+                        ),
+                        provided_service=service,
+                        location=ServiceLocation(host, path, port, use_tls),
                     )
 
-        return bolt_provided_virtual_services + artifact_provided_services
-
     @staticmethod
-    def list_resource_requirements(
+    async def list_resource_requirements(
         bolts: Iterable[Bolt],
         *,
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
         resource_project_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
-        resource_statuses: Collection[ResourceStatus] | None = None,
-    ) -> list[tuple[ArtifactReference, ProvidedResourceReference, ResourceStatus]]:
+    ) -> AsyncGenerator[tuple[ArtifactReference, ProvidedResourceReference]]:
         """List required Resources with the ArtifactReference requiring it and the ProvidedResourceReference."""
-        return [
+        for rr in [
             (
                 ArtifactReference(
                     project_name=bolt.project,
@@ -243,7 +218,6 @@ class BoltInspector:
                     project_name=resource_requirement.project_name,
                     resource_name=resource_requirement.resource_name,
                 ),
-                ResourceStatus.UNKNOWN,
             )
             for bolt in bolts
             if not project_names or bolt.project in project_names
@@ -254,10 +228,11 @@ class BoltInspector:
             for resource_requirement in artifact.execution.requires.resources
             if (not resource_project_names or resource_requirement.project_name in resource_project_names)
             and (not resource_names or resource_requirement.resource_name in resource_names)
-        ]
+        ]:
+            yield rr
 
     @staticmethod
-    def list_service_requirements(
+    async def list_service_requirements(
         bolts: Iterable[Bolt],
         *,
         project_names: Collection[str] | None = None,
@@ -266,9 +241,9 @@ class BoltInspector:
         service_artifact_names: Collection[str] | None = None,
         service_names: Collection[str] | None = None,
         service_types: Collection[ServiceType] | None = None,
-    ) -> list[tuple[ArtifactReference, ProvidedServiceReference]]:
+    ) -> AsyncGenerator[tuple[ArtifactReference, ProvidedServiceReference]]:
         """List required Services with the ArtifactReference requiring it and the ProvidedServiceReference."""
-        return [
+        for sr in [
             (
                 ArtifactReference(
                     project_name=bolt.project,
@@ -291,11 +266,74 @@ class BoltInspector:
             if (not service_project_names or service_requirement.project_name in service_project_names)
             and (not service_artifact_names or service_requirement.artifact_name in service_artifact_names)
             and (not service_names or service_requirement.service_name in service_names)
-        ]
+        ]:
+            yield sr
+
+    @staticmethod
+    async def list_virtual_provided_resources(
+        bolts: Iterable[Bolt],
+        *,
+        project_names: Collection[str] | None = None,
+        artifact_names: Collection[str] | None = None,
+        resource_names: Collection[str] | None = None,
+    ) -> AsyncGenerator[ResolvedProvidedResource]:
+        for bolt in bolts:
+            if project_names and bolt.project not in project_names:
+                continue
+
+            for vpr in bolt.provides.resources:
+                if artifact_names and vpr.artifact not in artifact_names:
+                    continue
+                elif resource_names and vpr.resource.name not in resource_names:
+                    continue
+
+                yield ResolvedProvidedResource(
+                    artifact_ref=ArtifactReference(
+                        project_name=bolt.project,
+                        artifact_name=vpr.artifact,
+                        version=bolt.version,
+                    ),
+                    provided_resource=vpr.resource,
+                )
+
+    @staticmethod
+    async def list_virtual_provided_services(
+        bolts: Iterable[Bolt],
+        *,
+        project_names: Collection[str] | None = None,
+        artifact_names: Collection[str] | None = None,
+        service_names: Collection[str] | None = None,
+        service_types: Collection[ServiceType] | None = None,
+    ) -> AsyncGenerator[ResolvedProvidedService]:
+        for bolt in bolts:
+            if project_names and bolt.project not in project_names:
+                continue
+
+            for vps in bolt.provides.services:
+                if artifact_names and vps.artifact not in artifact_names:
+                    continue
+                elif service_names and vps.service.name not in service_names:
+                    continue
+
+                yield ResolvedProvidedService(
+                    artifact_ref=ArtifactReference(
+                        project_name=bolt.project,
+                        artifact_name=vps.artifact,
+                        version=bolt.version,
+                    ),
+                    provided_service=vps.service,
+                    location=ServiceLocation(
+                        vps.ipv4_address, vps.service.service_path, vps.service.service_port, vps.service.use_tls
+                    ),
+                )
 
     @classmethod
     def resolve_artifact_reference(cls, bolts: Iterable[Bolt], artifact_ref: ArtifactReference) -> Artifact:
-        """Resolves a reference to an Artifact in the specified Environment, returning the Artifact it was from. Raises UnknownArtifact if it cannot be found."""
+        """Resolves an `ArtifactReference` in the specified Bolts, returning the complete `Artifact` if found.
+
+        Raises:
+            ArtifactNotFound: Artifact could not be found.
+        """
         for bolt in bolts:
             if bolt.project != artifact_ref.project_name or bolt.version != artifact_ref.version:
                 continue
@@ -308,6 +346,11 @@ class BoltInspector:
 
     @classmethod
     def resolve_bolt_reference(cls, bolts: Iterable[Bolt], bolt_reference: BoltReference) -> Bolt:
+        """Resolves a `BoltReference` in the specified Bolts, returning the complete `Bolt` if found.
+
+        Raises:
+            BoltNotFound: Bolt could not be found.
+        """
         for bolt in bolts:
             if bolt.project == bolt_reference.project_name and bolt.version == bolt_reference.version:
                 return bolt
@@ -315,11 +358,15 @@ class BoltInspector:
         raise BoltNotFound(bolt_reference)
 
     @classmethod
-    def resolve_resource_requirement(
+    async def resolve_resource_requirement(
         cls, bolts: Iterable[Bolt], resource_requirement: ResourceRequirement
     ) -> ResolvedProvidedResource:
-        """Resolves a `ResourceRequirement` in the specified Environment, returning a Resource with the providing ArtifactReference. Raises UnknownResource if dependency cannot be met."""
-        for match in cls.list_provided_resources(
+        """Resolves a `ResourceRequirement` in the specified Bolts, returning a Resource with the providing ArtifactReference.
+
+        Raises:
+            ProvidedResourceNotFound: Resource could not be found.
+        """
+        async for match in cls.list_provided_resources(
             bolts,
             project_names=[resource_requirement.project_name],
             resource_names=[resource_requirement.resource_name],
@@ -334,7 +381,7 @@ class BoltInspector:
         )
 
     @classmethod
-    def resolve_service_requirement(
+    async def resolve_service_requirement(
         cls,
         bolts: Iterable[Bolt],
         service_requirement: ServiceRequirement,
@@ -342,8 +389,12 @@ class BoltInspector:
         environment: Environment | None = None,
         execution_parameters: ExecutionParameters | None = None,
     ) -> ResolvedProvidedService:
-        """Resolves a `ServiceRequirement` in the specified `Environment`, returning a Service with the providing ArtifactReference. Raises UnknownService if dependency cannot be met."""
-        for match in cls.list_provided_services(
+        """Resolves a `ServiceRequirement` in the specified `Environment`, returning a Service with the providing ArtifactReference.
+
+        Raises:
+            ProvidedServiceNotFound: Service could not be found.
+        """
+        async for match in cls.list_provided_services(
             bolts,
             project_names=[service_requirement.project_name],
             artifact_names=[service_requirement.artifact_name],

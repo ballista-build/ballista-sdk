@@ -85,7 +85,11 @@ def simple_docker_compose_project():
                 ],
             ),
         },
-        volumes={"simple-api-volume-a": DockerComposeProjectVolume(driver="local", name="Volume-A")},
+        volumes={
+            "simple-api-volume-a": DockerComposeProjectVolume(
+                driver="local", labels={"ballista.build/title": "Volume A"}, name="simple-api-volume-a"
+            )
+        },
     )
 
 

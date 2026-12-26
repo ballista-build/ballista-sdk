@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection
+from collections.abc import AsyncGenerator, Collection
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -27,10 +27,6 @@ from ballista_sdk.adapters.primitives import (
     ResolvedProvidedService,
     ServiceLocation,
 )
-from ballista_sdk.adapters.resources.transports import (
-    ResourceProviderTransport,
-    RESTResourceProviderTransport,
-)
 from ballista_sdk.api.v1 import (
     Artifact,
     ArtifactType,
@@ -43,7 +39,6 @@ from ballista_sdk.api.v1 import (
     ExternalizedServiceParameters,
     ProvidedService,
     ResourceRequirement,
-    ResourceStatus,
     ServiceRequirement,
     ServiceType,
 )
@@ -265,8 +260,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         artifact_names: Collection[str] | None = None,
         buildable: bool | None = None,
         executable: bool | None = None,
-    ) -> list[ArtifactReference]:
-        artifacts = []
+    ) -> AsyncGenerator[ArtifactReference]:
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
             f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
@@ -295,19 +289,17 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if executable is not None:
                 pass
 
-            artifacts.append(artifact_ref)
+            yield artifact_ref
 
-        return artifacts
-
-    async def list_artifact_types(self, environment: KubernetesAPIEnvironment) -> list[ArtifactType]:
-        return [ArtifactType(name="docker_image", title="Docker Image")]
+    async def list_artifact_types(self, environment: KubernetesAPIEnvironment) -> AsyncGenerator[ArtifactType]:
+        yield ArtifactType(name="docker_image", title="Docker Image")
 
     async def list_bolts(
         self,
         environment: KubernetesAPIEnvironment,
         *,
         project_names: Collection[str] | None = None,
-    ) -> list[BoltReference]:
+    ) -> AsyncGenerator[BoltReference]:
         bolt_refs = set()
 
         labels = [
@@ -332,13 +324,13 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if not project_name or not version:
                 continue
 
-            bolt_refs.add(BoltReference(project_name=project_name, version=version))
+            br = BoltReference(project_name=project_name, version=version)
+            if br not in bolt_refs:
+                bolt_refs.add(br)
+                yield br
 
-        return list(bolt_refs)
-
-    async def list_environments(self) -> list[KubernetesAPIEnvironment]:
-        environments = []
-
+    async def list_environments(self) -> AsyncGenerator[KubernetesAPIEnvironment]:
+        """List `KubernetesAPIEnvironment`s that are available."""
         api_client = config.new_client_from_config(
             config_file=self._kubeconfig_file,
             context=self._kubeconfig_context,
@@ -365,24 +357,20 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             try:
                 environment = Environment.model_validate_json(annotation)
 
-                environments.append(
-                    KubernetesAPIEnvironment(
-                        name=environment.name,
-                        tier=environment.tier,
-                        title=environment.title,
-                        kubeconfig_file=self._kubeconfig_file,
-                        kubeconfig_context=self._kubeconfig_context,
-                    )
+                yield KubernetesAPIEnvironment(
+                    name=environment.name,
+                    tier=environment.tier,
+                    title=environment.title,
+                    kubeconfig_file=self._kubeconfig_file,
+                    kubeconfig_context=self._kubeconfig_context,
                 )
 
             except ValidationError:
                 raise
 
-        return environments
-
     async def list_projects(
         self, environment: KubernetesAPIEnvironment, *, project_names: Collection[str] | None = None
-    ) -> list[ProjectReference]:
+    ) -> AsyncGenerator[ProjectReference]:
         project_refs: set[ProjectReference] = set()
 
         labels = [
@@ -409,9 +397,11 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             if not project_name:
                 continue
 
-            project_refs.add(ProjectReference(project_name=project_name))
-
-        return list(project_refs)
+            # TODO: This can be prettier once PEP 828 is implemented in 3.16.
+            pr = ProjectReference(project_name=project_name)
+            if pr not in project_refs:
+                project_refs.add(pr)
+                yield pr
 
     async def list_provided_resources(
         self,
@@ -420,10 +410,8 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         project_names: Collection[str] | None = None,
         artifact_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
-    ) -> list[ResolvedProvidedResource]:
+    ) -> AsyncGenerator[ResolvedProvidedResource]:
         """List Provided Resources and the providing ArtifactIDReference in the specified Environment."""
-        provided_resources = []
-
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
             f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
@@ -457,13 +445,10 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
                 for provided_resource in artifact.execution.provides.resources:
                     if not resource_names or provided_resource.name in resource_names:
-                        provided_resources.append(
-                            ResolvedProvidedResource(artifact_ref=artifact_ref, provided_resource=provided_resource)
-                        )
+                        yield ResolvedProvidedResource(artifact_ref=artifact_ref, provided_resource=provided_resource)
+
             except ValidationError:
                 pass
-
-        return provided_resources
 
     async def list_provided_services(
         self,
@@ -474,9 +459,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         service_names: Collection[str] | None = None,
         service_types: Collection[ServiceType] | None = None,
         externalized: bool | None = None,
-    ) -> list[ResolvedProvidedService]:
-        provided_services = []
-
+    ) -> AsyncGenerator[ResolvedProvidedService]:
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
             f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
@@ -517,6 +500,9 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
 
             try:
                 provided_service = ProvidedService.model_validate_json(annotation)
+                if service_types and provided_service.service_type not in service_types:
+                    continue
+
                 path = provided_service.service_path
                 port = provided_service.service_port
                 use_tls = provided_service.use_tls
@@ -535,17 +521,14 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
                 else:
                     host = f"{service.metadata.name}.{service.metadata.namespace}.svc.cluster.local"
 
-                provided_services.append(
-                    ResolvedProvidedService(
-                        artifact_ref=artifact_ref,
-                        provided_service=provided_service,
-                        location=ServiceLocation(host, path, port, use_tls),
-                    )
+                yield ResolvedProvidedService(
+                    artifact_ref=artifact_ref,
+                    provided_service=provided_service,
+                    location=ServiceLocation(host, path, port, use_tls),
                 )
+
             except ValidationError:
                 pass
-
-        return provided_services
 
     async def list_resource_requirements(
         self,
@@ -555,10 +538,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         artifact_names: Collection[str] | None = None,
         resource_project_names: Collection[str] | None = None,
         resource_names: Collection[str] | None = None,
-        resource_statuses: Collection[ResourceStatus] | None = None,
-    ) -> list[tuple[ArtifactReference, ProvidedResourceReference, ResourceStatus]]:
-        resources_required = []
-
+    ) -> AsyncGenerator[tuple[ArtifactReference, ProvidedResourceReference]]:
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
             f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
@@ -595,20 +575,16 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
                     if resource_names and resource_requirement.resource_name not in resource_names:
                         continue
 
-                    resources_required.append(
-                        (
-                            artifact_ref,
-                            ProvidedResourceReference(
-                                project_name=resource_requirement.project_name,
-                                resource_name=resource_requirement.resource_name,
-                            ),
-                            ResourceStatus.AVAILABLE,
-                        )
+                    yield (
+                        artifact_ref,
+                        ProvidedResourceReference(
+                            project_name=resource_requirement.project_name,
+                            resource_name=resource_requirement.resource_name,
+                        ),
                     )
+
             except ValidationError:
                 pass
-
-        return resources_required
 
     async def list_service_requirements(
         self,
@@ -620,9 +596,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         service_artifact_names: Collection[str] | None = None,
         service_names: Collection[str] | None = None,
         service_types: Collection[ServiceType] | None = None,
-    ) -> list[tuple[ArtifactReference, ProvidedServiceReference]]:
-        services_required = []
-
+    ) -> AsyncGenerator[tuple[ArtifactReference, ProvidedServiceReference]]:
         labels = [
             f"{primitives.METADATA_LABEL_APP_MANAGED_BY}={primitives.METADATA_MANAGED_BY}",
             f"{primitives.METADATA_LABEL_ENVIRONMENT}={environment.name}",
@@ -662,23 +636,17 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
                     if service_names and service_requirement.service_name not in service_names:
                         continue
 
-                    if service_types and True:
-                        continue
-
-                    services_required.append(
-                        (
-                            artifact_ref,
-                            ProvidedServiceReference(
-                                project_name=service_requirement.project_name,
-                                artifact_name=service_requirement.artifact_name,
-                                service_name=service_requirement.service_name,
-                            ),
-                        )
+                    yield (
+                        artifact_ref,
+                        ProvidedServiceReference(
+                            project_name=service_requirement.project_name,
+                            artifact_name=service_requirement.artifact_name,
+                            service_name=service_requirement.service_name,
+                        ),
                     )
+
             except ValidationError:
                 pass
-
-        return services_required
 
     async def resolve_artifact_reference(
         self, environment: KubernetesAPIEnvironment, artifact_ref: ArtifactReference
@@ -766,7 +734,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
     async def resolve_provided_resource_reference(
         self, environment: KubernetesAPIEnvironment, provided_resource_ref: ProvidedResourceReference
     ) -> ResolvedProvidedResource:
-        for provided_resource in await self.list_provided_resources(
+        async for provided_resource in self.list_provided_resources(
             environment,
             project_names=[provided_resource_ref.project_name],
             resource_names=[provided_resource_ref.resource_name],
@@ -782,7 +750,7 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
         *,
         externalized: bool = False,
     ) -> ResolvedProvidedService:
-        for provided_service in await self.list_provided_services(
+        async for provided_service in self.list_provided_services(
             environment,
             project_names=[provided_service_ref.project_name],
             artifact_names=[provided_service_ref.artifact_name],
@@ -815,7 +783,9 @@ class KubernetesAPIInfrastructureAdapter(KubernetesInfrastructureAdapter[Kuberne
             artifact_name=service_requirement.artifact_name,
             service_name=service_requirement.service_name,
         )
-        return await self.resolve_provided_service_reference(environment, provided_service_reference)
+        return await self.resolve_provided_service_reference(
+            environment, provided_service_reference, externalized=externalized
+        )
 
     async def remove(self, environment: KubernetesAPIEnvironment, bolt: Bolt, *, wait: bool = False):
         pass

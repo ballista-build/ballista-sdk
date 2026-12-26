@@ -1,15 +1,5 @@
-from email.policy import HTTP
-
 try:
-    from fastapi import (
-        APIRouter,
-        Depends,
-        Query,
-        Response,
-        Security,
-        exceptions as fastapi_exceptions,
-        status as fastapi_status,
-    )
+    from fastapi import APIRouter, Depends, Query, exceptions as fastapi_exceptions, status as fastapi_status
     from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
     HAS_FASTAPI = True
@@ -19,22 +9,17 @@ except ImportError:
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
+from ballista_sdk.adapters.exceptions import ResourceAlreadyExists, ResourceHasDependents, ResourceNotFound
 from ballista_sdk.adapters.primitives import ArtifactReference
-from ballista_sdk.api.v1 import Environment, EnvironmentTier, ResourceInstance
-
-from ..exceptions import ResourceAlreadyExists, ResourceNotFound
-from .provider import (
-    ResourceAccess,
-    ResourceProvider,
-    ResourceProviderStatus,
-    ResourceStatus,
-)
-from .pydantic import (
+from ballista_sdk.adapters.resources.provider import ResourceAccess, ResourceProvider
+from ballista_sdk.adapters.resources.pydantic import (
     ListResourcesResponseItem,
     ResourceProviderStatusResponse,
     ResourceStatusResponse,
+    TriggersReprovisionResponse,
     WriteResourceResponse,
 )
+from ballista_sdk.api.v1 import Environment, EnvironmentTier, ResourceInstance
 
 
 def _get_environment(environment_tier: EnvironmentTier, environment_name: str) -> Environment:
@@ -62,7 +47,7 @@ def resource_provider_to_apirouter[R: ResourceInstance](
     resource_instance_type: type[R],
     resource_provider: ResourceProvider[R],
 ) -> APIRouter:
-    """Creates a FastAPI APIRouter that is bound to a specific Ballista ResourceProvider."""
+    """Creates a FastAPI APIRouter implementing the V1 Resource Provider REST API from a `ResourceProvider` implementation."""
     # Shitty auth
     bearer = HTTPBearer()
 
@@ -80,12 +65,9 @@ def resource_provider_to_apirouter[R: ResourceInstance](
     )
 
     @provider_router.get("")
-    async def get_status(environment: DepEnvironment, response: Response) -> ResourceProviderStatusResponse:
+    async def get_status(environment: DepEnvironment) -> ResourceProviderStatusResponse:
         """Get the status of the Resource Provider APIs."""
         status, message = await resource_provider.get_status(environment)
-
-        if status != ResourceProviderStatus.AVAILABLE:
-            response.status_code = fastapi_status.HTTP_503_SERVICE_UNAVAILABLE
 
         return ResourceProviderStatusResponse(status=status, detail=message)
 
@@ -108,7 +90,7 @@ def resource_provider_to_apirouter[R: ResourceInstance](
             minimum_access=minimum_access,
         )
 
-        async for list_resource, list_status, list_access, list_detail in result:
+        async for list_resource, list_access, list_status, list_detail in result:
             yield ListResourcesResponseItem(
                 resource=list_resource,
                 status=list_status,
@@ -118,17 +100,13 @@ def resource_provider_to_apirouter[R: ResourceInstance](
 
     @resource_router.get("")
     async def get_resource_status(
-        environment: DepEnvironment,
-        artifact: DepArtifact,
-        resource: Annotated[resource_instance_type, Query()],
-        response: Response,
+        environment: DepEnvironment, artifact: DepArtifact, resource: Annotated[resource_instance_type, Query()]
     ) -> ResourceStatusResponse:
-        status, access, message = await resource_provider.get_resource_status(environment, artifact, resource)
+        try:
+            access, status, message = await resource_provider.get_resource_status(environment, artifact, resource)
 
-        if status == ResourceStatus.NOT_FOUND:
-            response.status_code = fastapi_status.HTTP_404_NOT_FOUND
-        elif status != ResourceStatus.AVAILABLE:
-            response.status_code = fastapi_status.HTTP_503_SERVICE_UNAVAILABLE
+        except ResourceNotFound as e:
+            raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))
 
         return ResourceStatusResponse(status=status, access=access, detail=message)
 
@@ -145,6 +123,18 @@ def resource_provider_to_apirouter[R: ResourceInstance](
         except ResourceAlreadyExists as e:
             raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_409_CONFLICT, detail=str(e))
 
+    @resource_router.put("/reprovision")
+    async def triggers_reprovision(
+        environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type
+    ) -> TriggersReprovisionResponse:
+        try:
+            check = await resource_provider.triggers_reprovision(environment, artifact, resource)
+
+            return TriggersReprovisionResponse(triggers_reprovision=check)
+
+        except ResourceNotFound as e:
+            raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))
+
     @resource_router.put("")
     async def update_resource(
         environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type
@@ -154,12 +144,21 @@ def resource_provider_to_apirouter[R: ResourceInstance](
 
             return WriteResourceResponse(access=access, configs=configs, secrets=secrets)
 
-        except ResourceNotFound[R] as e:
+        except ResourceNotFound as e:
             raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))
 
     @resource_router.delete("")
-    async def destroy_resource(environment: DepEnvironment, artifact: DepArtifact, resource: resource_instance_type):
-        pass
+    async def destroy_resource(
+        environment: DepEnvironment, artifact: DepArtifact, resource: Annotated[resource_instance_type, Query()]
+    ):
+        try:
+            await resource_provider.destroy_resource(environment, artifact, resource)
+
+        except ResourceNotFound as e:
+            raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_404_NOT_FOUND, detail=str(e))
+
+        except ResourceHasDependents as e:
+            raise fastapi_exceptions.HTTPException(status_code=fastapi_status.HTTP_409_CONFLICT, detail=str(e))
 
     provider_router.include_router(resource_router)
 

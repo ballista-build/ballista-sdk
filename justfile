@@ -5,10 +5,10 @@ default:
     just --list
 
 # Run tests
-test_units path=".":
-    uv run coverage run -m pytest -m unit -s -vvvv {{ path }}
-test path=".":
-    uv run coverage run -m pytest -s -vvvv {{ path }}
+test_units *args:
+    uv run coverage run -m pytest -m unit -s -vvvv {{ args }}
+test *args:
+    uv run coverage run -m pytest -s -vvvv {{ args }}
 
 kind_cluster_name := "ballista-test"
 kind_cluster_version := "1.34"

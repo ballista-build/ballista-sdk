@@ -1,6 +1,6 @@
 from pydantic import BaseModel
 
-from ...api.v1 import (
+from ballista_sdk.api.v1 import (
     ResourceAccess,
     ResourceInstance,
     ResourceProviderStatus,
@@ -33,3 +33,7 @@ class WriteResourceResponse(BaseModel):
     access: ResourceAccess
     configs: dict[str, SettingValue] = {}
     secrets: dict[str, SettingValue] = {}
+
+
+class TriggersReprovisionResponse(BaseModel):
+    triggers_reprovision: bool

@@ -24,7 +24,6 @@ from ballista_sdk.api.v1 import (
     ExecutionParameters,
     HealthcheckProbe,
     ProvidedService,
-    ServiceRequirement,
     Setting,
 )
 
@@ -58,8 +57,9 @@ class DockerComposeService(BaseModel):
 
 class DockerComposeProjectVolume(BaseModel):
     driver: str
+    labels: dict[str, str] = {}
     name: str
-    """Human-readable volume name. Not the volume identifier."""
+    """Unique volume name."""
 
 
 class DockerComposeProject(BaseModel):
@@ -93,7 +93,6 @@ class DockerComposeInfrastructureGenerator:
 
     def _add_envfile(self, service: DockerComposeService, filename: str, required: bool):
         """Add a list of BoundSettings to the Docker Compose Service being generated."""
-
         env = {"format": "raw", "path": filename, "required": required}
 
         if env not in service.env_file:
@@ -146,6 +145,7 @@ class DockerComposeInfrastructureGenerator:
                 ]
 
                 provider_service_name = f"ballista-resource-{req.project_name}-{req.resource_name}"
+                # TODO: Need to factor the resource uniqueness into the name
                 compose_service.depends_on[provider_service_name] = {"condition": "service_healthy"}
 
                 options = {
@@ -180,7 +180,8 @@ class DockerComposeInfrastructureGenerator:
                 {
                     f"{artifact_ref_name}-{volume.name}": DockerComposeProjectVolume(
                         driver="local",
-                        name=volume.title.replace(" ", "-") if volume.title else volume.name.replace(" ", "-"),
+                        labels={"ballista.build/title": volume.title} if volume.title else {},
+                        name=f"{artifact_ref_name}-{volume.name}",
                     )
                     for volume in artifact_execution.requires.volumes
                     if volume.persistent
@@ -347,7 +348,10 @@ class DockerComposeInfrastructureGenerator:
             if probe := (healthchecks.ready or healthchecks.alive or healthchecks.started):
                 compose_service.healthcheck = _generate_healthcheck(probe, services_provided)
 
+        #
         # Volumes
+        #
+        volumes = compose_service.volumes
         for volume in artifact_execution.requires.volumes:
             execution_volume_parameters = artifact_execution_parameters.volumes.get(volume.name)
 
@@ -356,7 +360,7 @@ class DockerComposeInfrastructureGenerator:
                 if execution_volume_parameters and execution_volume_parameters.path:
                     volume_options = {"subpath": execution_volume_parameters.path}
 
-                compose_service.volumes.append(
+                volumes.append(
                     DockerComposeServiceVolume(
                         source=f"{artifact_ref_name}-{volume.name}",
                         target=volume.path,
@@ -367,9 +371,8 @@ class DockerComposeInfrastructureGenerator:
             else:
                 tmpfs_options = {"size": f"{volume.capacity}G"}
 
-                compose_service.volumes.append(
-                    DockerComposeServiceVolume(target=volume.path, tmpfs=tmpfs_options, type="tmpfs")
-                )
+                volumes.append(DockerComposeServiceVolume(target=volume.path, tmpfs=tmpfs_options, type="tmpfs"))
+        compose_service.volumes = volumes
 
         # If there's any networking, add the local environment network
         if artifact_ref_depends or services_provided:
