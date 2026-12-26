@@ -329,7 +329,11 @@ class BoltInspector:
 
     @classmethod
     def resolve_artifact_reference(cls, bolts: Iterable[Bolt], artifact_ref: ArtifactReference) -> Artifact:
-        """Resolves a reference to an Artifact in the specified Environment, returning the Artifact it was from. Raises UnknownArtifact if it cannot be found."""
+        """Resolves an `ArtifactReference` in the specified Bolts, returning the complete `Artifact` if found.
+
+        Raises:
+            ArtifactNotFound: Artifact could not be found.
+        """
         for bolt in bolts:
             if bolt.project != artifact_ref.project_name or bolt.version != artifact_ref.version:
                 continue
@@ -342,6 +346,11 @@ class BoltInspector:
 
     @classmethod
     def resolve_bolt_reference(cls, bolts: Iterable[Bolt], bolt_reference: BoltReference) -> Bolt:
+        """Resolves a `BoltReference` in the specified Bolts, returning the complete `Bolt` if found.
+
+        Raises:
+            BoltNotFound: Bolt could not be found.
+        """
         for bolt in bolts:
             if bolt.project == bolt_reference.project_name and bolt.version == bolt_reference.version:
                 return bolt
@@ -352,7 +361,11 @@ class BoltInspector:
     async def resolve_resource_requirement(
         cls, bolts: Iterable[Bolt], resource_requirement: ResourceRequirement
     ) -> ResolvedProvidedResource:
-        """Resolves a `ResourceRequirement` in the specified Environment, returning a Resource with the providing ArtifactReference. Raises UnknownResource if dependency cannot be met."""
+        """Resolves a `ResourceRequirement` in the specified Bolts, returning a Resource with the providing ArtifactReference.
+
+        Raises:
+            ProvidedResourceNotFound: Resource could not be found.
+        """
         async for match in cls.list_provided_resources(
             bolts,
             project_names=[resource_requirement.project_name],
@@ -376,7 +389,11 @@ class BoltInspector:
         environment: Environment | None = None,
         execution_parameters: ExecutionParameters | None = None,
     ) -> ResolvedProvidedService:
-        """Resolves a `ServiceRequirement` in the specified `Environment`, returning a Service with the providing ArtifactReference. Raises UnknownService if dependency cannot be met."""
+        """Resolves a `ServiceRequirement` in the specified `Environment`, returning a Service with the providing ArtifactReference.
+
+        Raises:
+            ProvidedServiceNotFound: Service could not be found.
+        """
         async for match in cls.list_provided_services(
             bolts,
             project_names=[service_requirement.project_name],

@@ -213,41 +213,94 @@ async def test_list_provided_services(
 
 async def test_list_resource_requirements(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
+    expected_bolts: list[Bolt],
+    subtests: pytest.Subtests,
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    required_resources = [
-        rr async for rr in infrastructure_adapter.list_resource_requirements(environment, project_names=["test-app"])
-    ]
 
-    assert len(required_resources) > 0
+    filters = [(None, None, None)]
+    for bolt in expected_bolts:
+        filters.append(([bolt.project], None, None))
 
-    for artifact_ref, provided_resource_ref in required_resources:
-        assert artifact_ref.project_name in {"test-app"}
-        assert artifact_ref.artifact_name in {"api"}
-        assert artifact_ref.version == "1.0.0"
+        for artifact in bolt.artifacts:
+            filters.append((None, [artifact.name], None))
+            filters.append(([bolt.project], [artifact.name], None))
 
-        assert provided_resource_ref.project_name in {"postgres"}
-        assert provided_resource_ref.resource_name in {"database"}
+            if not artifact.execution:
+                continue
+
+            for resource in artifact.execution.provides.resources:
+                filters.append((None, None, [resource.name]))
+                filters.append((None, [artifact.name], [resource.name]))
+                filters.append(([bolt.project], [artifact.name], [resource.name]))
+
+    for project_names, artifact_names, resource_names in filters:
+        with subtests.test(project_names=project_names, artifact_names=artifact_names, resource_names=resource_names):
+            expected_provided_resources = {
+                req
+                async for req in BoltInspector.list_resource_requirements(
+                    expected_bolts,
+                    project_names=project_names,
+                    artifact_names=artifact_names,
+                    resource_names=resource_names,
+                )
+            }
+            provided_resources = {
+                req
+                async for req in infrastructure_adapter.list_resource_requirements(
+                    environment,
+                    project_names=project_names,
+                    artifact_names=artifact_names,
+                    resource_names=resource_names,
+                )
+            }
+
+            assert provided_resources == expected_provided_resources
 
 
 async def test_list_service_requirements(
     environment_with_infrastructure_adapter: tuple[Environment, InfrastructureAdapter],
+    expected_bolts: list[Bolt],
+    subtests: pytest.Subtests,
 ):
     environment, infrastructure_adapter = environment_with_infrastructure_adapter
-    required_services = [
-        sr async for sr in infrastructure_adapter.list_service_requirements(environment, project_names=["test-app"])
-    ]
 
-    assert len(required_services) > 0
+    filters = [(None, None, None)]
+    for bolt in expected_bolts:
+        filters.append(([bolt.project], None, None))
 
-    for artifact_ref, provided_service_ref in required_services:
-        assert artifact_ref.project_name in {"test-app"}
-        assert artifact_ref.artifact_name in {"api"}
-        assert artifact_ref.version == "1.0.0"
+        for artifact in bolt.artifacts:
+            filters.append((None, [artifact.name], None))
+            filters.append(([bolt.project], [artifact.name], None))
 
-        assert provided_service_ref.project_name in {"postgres"}
-        assert provided_service_ref.artifact_name in {"server"}
-        assert provided_service_ref.service_name in {"postgres"}
+            if not artifact.execution:
+                continue
+
+            for service in artifact.execution.provides.services:
+                filters.append((None, None, [service.name]))
+                filters.append((None, [artifact.name], [service.name]))
+                filters.append(([bolt.project], [artifact.name], [service.name]))
+
+    for project_names, artifact_names, service_names in filters:
+        with subtests.test(project_names=project_names, artifact_names=artifact_names, service_names=service_names):
+            expected_provided_services = {
+                req
+                async for req in BoltInspector.list_service_requirements(
+                    expected_bolts,
+                    project_names=project_names,
+                    artifact_names=artifact_names,
+                    service_names=service_names,
+                )
+            }
+
+            provided_services = {
+                req
+                async for req in infrastructure_adapter.list_service_requirements(
+                    environment, project_names=project_names, artifact_names=artifact_names, service_names=service_names
+                )
+            }
+
+            assert provided_services == expected_provided_services
 
 
 async def test_resolve_artifact_reference(
