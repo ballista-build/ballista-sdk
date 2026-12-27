@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from collections.abc import AsyncGenerator, Collection
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import ClassVar, Literal
 
 import yaml
 
@@ -45,6 +45,9 @@ from .settings import DockerComposeSettingsAdapter
 
 @dataclass
 class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInfrastructureGenerator):
+    min_compose_version: ClassVar[str] = "5.1.4"
+    """Minimum Docker Compose version required."""
+
     execution_parameters: ExecutionParameters = field(default_factory=ExecutionParameters)
     _bolts: list[Bolt] = field(default_factory=list)
     _settings_adapter: DockerComposeSettingsAdapter = field(default_factory=DockerComposeSettingsAdapter, init=False)
@@ -67,7 +70,6 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
 
         execution_parameters = await self.get_execution_parameters(environment, bolt)
 
-        projects_added = set()
         # Add the primary Bolt to execute.
         compose_project = self.generate_docker_compose_project_from_bolt(
             environment=environment,
@@ -76,25 +78,30 @@ class DockerComposeInfrastructureAdapter(InfrastructureAdapter, DockerComposeInf
             resource_providers=resource_providers,
             service_providers=service_providers,
         )
-        projects_added.add(bolt.project)
 
         # Sift through the internal bolts and add projects needed to fulfill requirements.
-        platform_bolts = self._bolts
-        needed_projects = {pr async for pr in BoltInspector.collect_required_projects([bolt] + platform_bolts)}
-        for platform_bolt in platform_bolts:
-            if (
-                ProjectReference(platform_bolt.project) in needed_projects
-                and platform_bolt.project not in projects_added
-            ):
+        platform_bolts = {ProjectReference(bolt.project): bolt for bolt in self._bolts}
+
+        # Start with what the primary Bolt needs.
+        needed_platform_bolts = [
+            platform_bolts[pr] async for pr in BoltInspector.collect_required_projects([bolt]) if pr in platform_bolts
+        ]
+        if needed_platform_bolts:
+            # Now extend the needed_platform_bolts by any dependencies on other platform bolts they may have.
+            needed_platform_bolts.extend(
+                [
+                    platform_bolts[pr]
+                    async for pr in BoltInspector.collect_required_projects(needed_platform_bolts)
+                    if pr in platform_bolts
+                ]
+            )
+
+            [
                 self.add_bolt_to_compose_project(
-                    compose_project,
-                    environment,
-                    platform_bolt,
-                    execution_parameters,
-                    resource_providers,
-                    service_providers,
+                    compose_project, environment, pb, execution_parameters, resource_providers, service_providers
                 )
-                projects_added.add(platform_bolt.project)
+                for pb in needed_platform_bolts
+            ]
 
         # Create a temporary file filled with docker compose YAML and use that to call docker compose commands
         with tempfile.NamedTemporaryFile() as f:

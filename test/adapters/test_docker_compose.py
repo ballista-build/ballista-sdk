@@ -6,13 +6,36 @@ from ballista_sdk.adapters.docker_compose.generation import (
     DockerComposeProjectVolume,
     DockerComposeService,
     DockerComposeServiceVolume,
+    _generate_resource_requirement_provider_service_name,
 )
 from ballista_sdk.adapters.infrastructure import resolve_artifact_requirements
 from ballista_sdk.api.v1 import (
     Bolt,
     Environment,
     ExecutionParameters,
+    ResourceRequirement,
 )
+
+
+@pytest.mark.parametrize(
+    "resource_requirement, expected_name",
+    [
+        (
+            ResourceRequirement.model_validate({"postgres": {"database": {"name": "database"}}}),
+            "ballista-resource-postgres-database-database",
+        ),
+        (ResourceRequirement.model_validate({"project": "resource"}), "ballista-resource-project-resource"),
+        (
+            ResourceRequirement.model_validate({"auth": {"account": {"alias": {"key": "VALUE"}}}}),
+            "ballista-resource-auth-account",
+        ),
+    ],
+)
+@pytest.mark.unit
+def test_resource_requirement_provider_service_name(resource_requirement: ResourceRequirement, expected_name: str):
+    name = _generate_resource_requirement_provider_service_name(resource_requirement)
+
+    assert name == expected_name
 
 
 @pytest.fixture
@@ -24,16 +47,14 @@ def simple_docker_compose_project():
             "external-test.ballista.build": {"name": "external-test.ballista.build"},
         },
         services={
-            "ballista-resource-postgres-database": DockerComposeService(
+            "ballista-resource-postgres-database-testdatabase": DockerComposeService(
                 depends_on={"postgres-resource-providers": {"condition": "service_healthy"}},
                 provider={
                     "options": {
                         "artifact-name": "api",
                         "artifact-project": "simple",
                         "artifact-version": "1",
-                        "resource-project": "postgres",
-                        "resource-instance-json": '{"alias":{"name":"ALIASED_DATABASE","host":"RENAMED_HOST","port":"OTHER_PORT","use_tls":"RETITLED_USE_TLS"},"name":"testdatabase"}',
-                        "resource-name": "database",
+                        "resource-requirement-json": '{"postgres":{"database":{"alias":{"name":"ALIASED_DATABASE","host":"RENAMED_HOST","port":"OTHER_PORT","use_tls":"RETITLED_USE_TLS"},"name":"testdatabase"}}}',
                     },
                     "type": "ballista",
                 },
@@ -41,7 +62,7 @@ def simple_docker_compose_project():
             "simple-api": DockerComposeService(
                 container_name="simple-api",
                 depends_on={
-                    "ballista-resource-postgres-database": {"condition": "service_healthy"},
+                    "ballista-resource-postgres-database-testdatabase": {"condition": "service_healthy"},
                     "postgres-resource-providers": {"condition": "service_healthy"},
                     "postgres-server": {"condition": "service_healthy"},
                 },
@@ -156,16 +177,14 @@ def resource_provider_docker_compose_project():
             "external-test.ballista.build": {"name": "external-test.ballista.build"},
         },
         services={
-            "ballista-resource-resource-provider-resource": DockerComposeService(
+            "ballista-resource-resource-provider-resource-mine": DockerComposeService(
                 depends_on={"resource-provider-resource": {"condition": "service_healthy"}},
                 provider={
                     "options": {
                         "artifact-name": "dependent",
                         "artifact-project": "resource-provider",
                         "artifact-version": "1",
-                        "resource-instance-json": '{"alias":{"name":"DIFFERENT_NAME","host":"DIFFERENT_HOST","port":"DIFFERENT_PORT","use_tls":"DIFFERENT_USE_TLS"},"name":"mine"}',
-                        "resource-name": "resource",
-                        "resource-project": "resource-provider",
+                        "resource-requirement-json": '{"resource-provider":{"resource":{"alias":{"name":"DIFFERENT_NAME","host":"DIFFERENT_HOST","port":"DIFFERENT_PORT","use_tls":"DIFFERENT_USE_TLS"},"name":"mine"}}}',
                     },
                     "type": "ballista",
                 },
@@ -173,7 +192,7 @@ def resource_provider_docker_compose_project():
             "resource-provider-dependent": DockerComposeService(
                 container_name="resource-provider-dependent",
                 depends_on={
-                    "ballista-resource-resource-provider-resource": {"condition": "service_healthy"},
+                    "ballista-resource-resource-provider-resource-mine": {"condition": "service_healthy"},
                     "postgres-server": {"condition": "service_healthy"},
                     "resource-provider-resource": {"condition": "service_healthy"},
                 },
