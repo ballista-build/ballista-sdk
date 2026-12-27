@@ -1,7 +1,4 @@
 from dataclasses import dataclass
-from typing import Any, Literal
-
-from pydantic import BaseModel
 
 from ballista_sdk.adapters.infrastructure import (
     create_context_from_provided_services,
@@ -24,51 +21,11 @@ from ballista_sdk.api.v1 import (
     ExecutionParameters,
     HealthcheckProbe,
     ProvidedService,
+    ResourceRequirement,
     Setting,
 )
 
-
-class DockerComposeServiceVolume(BaseModel):
-    source: str | None = None
-    target: str
-    tmpfs: dict | None = None
-    type: Literal["bind", "volume", "tmpfs", "npipe"]
-    volume: dict | None = None
-
-
-class DockerComposeService(BaseModel):
-    build: dict[str, Any] = {}
-    configs: list[str] = []
-    container_name: str | None = None
-    depends_on: dict[str, dict[str, str]] = {}
-    deploy: dict[str, Any] = {}
-    develop: dict[str, Any] = {}
-    environment: dict[str, str] = {}
-    env_file: list[dict] = []
-    extra_hosts: dict[str, str] = {}
-    healthcheck: dict[str, Any] = {}
-    image: str | None = None
-    networks: dict[str, dict] = {}
-    provider: dict[str, Any] = {}
-    ports: list[dict[str, Any]] = []
-    secrets: list[str] = []
-    volumes: list[DockerComposeServiceVolume] = []
-
-
-class DockerComposeProjectVolume(BaseModel):
-    driver: str
-    labels: dict[str, str] = {}
-    name: str
-    """Unique volume name."""
-
-
-class DockerComposeProject(BaseModel):
-    configs: dict[str, Any] = {}
-    name: str
-    networks: dict[str, dict[str, Any]]
-    secrets: dict[str, Any] = {}
-    services: dict[str, DockerComposeService] = {}
-    volumes: dict[str, DockerComposeProjectVolume] = {}
+from .models import DockerComposeProject, DockerComposeProjectVolume, DockerComposeService, DockerComposeServiceVolume
 
 
 def _generate_envfile_filename(ref_name: str, sensitive: bool) -> str:
@@ -85,6 +42,16 @@ def generate_resource_setting_envfile_filename(
     return _generate_envfile_filename(
         f"{provided_resource_ref.project_name}-resources-{provided_resource_ref.resource_name}", sensitive
     )
+
+
+def _generate_resource_requirement_provider_service_name(resource_requirement: ResourceRequirement) -> str:
+    provider_service_name = (
+        f"ballista-resource-{resource_requirement.project_name}-{resource_requirement.resource_name}"
+    )
+    for v in resource_requirement.resource_instance.model_dump(mode="json", exclude={"alias"}).values():
+        provider_service_name += f"-{v}"
+
+    return provider_service_name
 
 
 @dataclass
@@ -144,17 +111,14 @@ class DockerComposeInfrastructureGenerator:
                     ProvidedResourceReference(project_name=req.project_name, resource_name=req.resource_name)
                 ]
 
-                provider_service_name = f"ballista-resource-{req.project_name}-{req.resource_name}"
-                # TODO: Need to factor the resource uniqueness into the name
+                provider_service_name = _generate_resource_requirement_provider_service_name(req)
                 compose_service.depends_on[provider_service_name] = {"condition": "service_healthy"}
 
                 options = {
                     "artifact-project": bolt.project,
                     "artifact-name": artifact.name,
                     "artifact-version": bolt.version,
-                    "resource-project": req.project_name,
-                    "resource-name": req.resource_name,
-                    "resource-instance-json": req.resource_instance.model_dump_json(exclude_unset=True),
+                    "resource-requirement-json": req.model_dump_json(exclude_unset=True),
                 }
 
                 services[provider_service_name] = DockerComposeService(
