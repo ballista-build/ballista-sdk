@@ -18,7 +18,7 @@ class BaseOneOfModel(BaseModel, json_schema_extra={"maxProperties": 1, "minPrope
 
 # TODO: Make a "OneOfField"???
 
-FIELD_NAME_PATTERN = r"^[a-zA-Z]{1}[a-zA-Z0-9-]*$"
+FIELD_NAME_PATTERN = r"^[a-zA-Z]{1}[a-zA-Z0-9-_]*$"
 NameField = Field(description="Unique name of object.", pattern=FIELD_NAME_PATTERN, min_length=1)
 
 ENVVAR_PATTERN = r"^[A-Z]{1}[A-Z0-9_]*$"
@@ -29,6 +29,7 @@ AliasField = Field(
 
 class BaseNamedModel(ABC, BaseModel):
     name: Annotated[str, NameField]
+    """Unique name."""
     description: Annotated[str | None, Field(description="Human-readable description of object.")] = None
     title: str | None = Field(
         default_factory=lambda data: data.get("name"), description="Human-readable title of object."

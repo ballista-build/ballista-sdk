@@ -776,7 +776,7 @@ async def test_get_execution_parameters(
 async def test_list_environments(
     kubernetes_api_adapter: KubernetesAPIInfrastructureAdapter,
 ):
-    environments = await kubernetes_api_adapter.list_environments()
+    environments = [e async for e in kubernetes_api_adapter.list_environments()]
 
     expected_environments = [
         KubernetesAPIEnvironment(

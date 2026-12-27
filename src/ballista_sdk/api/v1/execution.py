@@ -11,19 +11,13 @@ from .common import BaseNamedModel
 class ExecutionStatus(StrEnum):
     """Statuses for Artifact execution.
 
-    - "unknown": Artifact execution status is unknown.
-    - "not_found": Artifact cannot be found.
-    - "pending": Artifact execution is pending.
-    - "executing": Artifact execution has started and is healthy.
-    - "unhealthy": Artifact execution has started but is not healthy.
-    - "succeeded": Artifact execution has ended in a healthy state.
-    - "failed": Artifact execution has ended but in an unhealthy state."
+    - `PENDING`: Artifact execution is pending.
+    - `EXECUTING`: Artifact execution has started and is healthy.
+    - `UNHEALTHY`: Artifact execution has started but is not healthy.
+    - `SUCCEEDED`: Artifact execution has ended in a healthy state.
+    - `FAILED`: Artifact execution has ended but in an unhealthy state."
     """
 
-    UNKNOWN = auto()
-    """Artifact execution status is unknown."""
-    NOT_FOUND = auto()
-    """Artifact cannot be found."""
     PENDING = auto()
     """Artifact execution is pending."""
     EXECUTING = auto()
@@ -37,6 +31,13 @@ class ExecutionStatus(StrEnum):
 
 
 class EnvironmentTier(StrEnum):
+    """Tiers of environments artifacts are executed.
+
+    - `DEVELOPMENT`: Suitable for iteration and debugging.
+    - `STAGING`: Suitable for verification and stability.
+    - `PRODUCTION`: Strictest policies.
+    """
+
     DEVELOPMENT = auto()
     """Suitable for iteration and debugging."""
 

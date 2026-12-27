@@ -4,7 +4,6 @@ import pytest
 import yaml
 
 from ballista_sdk.adapters.infrastructure import ArtifactReference
-from ballista_sdk.adapters.resources.transports import ResourceProviderTransport
 from ballista_sdk.api.v1 import (
     ArtifactTypeRequirement,
     Bolt,

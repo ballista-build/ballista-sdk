@@ -12,7 +12,6 @@ from ballista_sdk.adapters.primitives import ArtifactReference, BoundSetting, Pr
 from ballista_sdk.adapters.settings import SettingsOperation
 from ballista_sdk.api.v1 import (
     Environment,
-    Setting,
     SettingDataType,
     SettingValue,
 )

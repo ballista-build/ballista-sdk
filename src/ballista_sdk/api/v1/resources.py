@@ -2,7 +2,7 @@ from enum import StrEnum, auto
 from typing import Annotated
 
 from openapi_pydantic import DataType, Schema
-from pydantic import BaseModel, Field, RootModel, create_model
+from pydantic import BaseModel, Field, create_model
 
 from .common import ENVVAR_PATTERN, AliasField, BaseNamedModel, BaseOneOfModel
 from .services import ServiceRequirement
@@ -29,17 +29,22 @@ class ProvidedResourceRequirementSchema(Schema, frozen=True):
 class ResourceInstance(BaseModel):
     """Instance of data for a ResourceRequirement."""
 
-    alias: Annotated[dict[str, Annotated[str, AliasField]], Field()] = {}
-
 
 class _BaseServiceResourceTransport(BaseModel):
-    service: Annotated[str, Field(description="Unique identifier of service.", title="Service Name")]
+    service: Annotated[
+        str,
+        Field(
+            description="Unique identifier of service where a Resource Management API is available.",
+            title="Service Name",
+        ),
+    ]
+    """Unique identifier of service where a Resource management API is available."""
 
 
 class RESTProvidedResourceTransport(_BaseServiceResourceTransport):
     """Resource Provider communication via REST."""
 
-    path: Annotated[str, Field(description="HTTP path.")]
+    path: Annotated[str, Field(description="HTTP path where the Resource Management REST API is available.")]
 
 
 class ProvidedResourceTransportMethod(BaseOneOfModel):
@@ -109,13 +114,12 @@ class ProvidedResource(BaseNamedModel):
 
 
 class VirtualProvidedResource(BaseModel):
-    """A static IPv4 address for a ProvidedResource, pretending to be executed in an Artifact. The address is expected to be external.
+    """A ProvidedResource pretending to be executed in an Artifact.
 
     The ProvidedResource.transport is required.
     """
 
     artifact: str
-    ipv4_address: str
     resource: ProvidedResource
 
 
@@ -175,57 +179,48 @@ def _schema_to_model(
 class ResourceProviderStatus(StrEnum):
     """Statuses for a Resource Provider.
 
-    - "unknown": Unknown status and will requests will not be accepted.
-    - "unavailable": Requests will not accepted.
-    - "starting": Starting up and requests will not be accepted.
-    - "available": Accepting requests for resource management.
-    - "terminating": Shutting down and requests will not be accepted.
+    - `UNAVAILABLE`: Requests will not be accepted.
+    - `STARTING`: Starting up and requests will not yet be accepted.
+    - `AVAILABLE`: Accepting requests.
+    - `TERMINATING`: Shutting down and requests will not be accepted.
     """
 
-    UNKNOWN = auto()
-    """Resource Provider status is unknown."""
     UNAVAILABLE = auto()
-    """Resource Provider is unavailable."""
+    """Requests will not be accepted."""
     STARTING = auto()
-    """Resource Provider is starting and not yet able to process requests."""
+    """Starting up and requests will not yet be accepted."""
     AVAILABLE = auto()
-    """Resource Provider is available to process requests."""
+    """Accepting requests."""
     TERMINATING = auto()
-    """Resource Provider is not longer processing requests and terminating."""
+    """Shutting down and requests will not be accepted."""
 
 
 class ResourceStatus(StrEnum):
     """Statuses for an individual Resource.
 
-    - "unknown": Status cannot be or has not yet been determined.
-    - "not_found": Resource cannot be found.
-    - "provisioning": Resource is currently being provisioned and is not yet available for use.
-    - "available": Resource is available and is available for use.
-    - "unhealthy": Resource exists but may not be available for use.
-    - "destroying": Resource exists but is currently being destroyed.
+    - `PROVISIONING`: Resource is currently being provisioned and is not yet available for use.
+    - `AVAILABLE`: Resource is available and is available for use.
+    - `UNHEALTHY`: Resource exists but may not be available for use.
+    - `DESTROYING`: Resource exists but is currently being destroyed.
     """
 
-    UNKNOWN = auto()
-    """Resource status is unknown."""
-    NOT_FOUND = auto()
-    """Resource not found."""
     PROVISIONING = auto()
-    """Resource is being created."""
+    """Resource is currently being provisioned and is not yet available for use."""
     AVAILABLE = auto()
-    """Resource is ready to be used."""
+    """Resource is available and is available for use."""
     UNHEALTHY = auto()
-    """Resource exists but is not healthy."""
+    """Resource should exist but may not be available for use."""
     DESTROYING = auto()
-    """Resource is being destroyed."""
+    """Resource exists but is currently being destroyed."""
 
 
 class ResourceAccess(StrEnum):
     """Access levels for a Resource.
 
-    - "none": Resource cannot be accessed.
-    - "read": Resource can only be read from.
-    - "read_write": Resource can be read from and written to, but not altered or removed.
-    - "owner": Resource can be read from, written to, altered, and removed.
+    - `NONE`: Resource cannot be accessed.
+    - `READ`: Resource can only be read from.
+    - `WRITE`: Resource can be read from and written to, but not altered or removed.
+    - `OWNER`: Resource can be read from, written to, altered, and removed.
     """
 
     NONE = auto()
@@ -233,13 +228,15 @@ class ResourceAccess(StrEnum):
     READ = auto()
     """Resource can only be read from."""
     WRITE = auto()
-    """Resource can be read from and written to."""
+    """Resource can be read from and written to, but not altered or removed."""
     OWNER = auto()
     """Resource can be read from, written to, altered, and removed."""
 
 
 class ResourceRequirementInstance(ResourceInstance):
     model_config = {"extra": "allow"}
+
+    alias: Annotated[dict[str, Annotated[str, AliasField]], Field()] = {}
 
 
 class ResourceRequirement(BaseOneOfModel):
